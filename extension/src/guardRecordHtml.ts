@@ -1,4 +1,6 @@
 import type { GuardStatsEvent, GuardStatsView } from './guardStats';
+import type { SessionAuditView } from './sessionAudit';
+import { sessionEventLabel, traceSessionEvent } from './sessionAudit';
 
 function escapeHtml(s: string): string {
   return s
@@ -33,6 +35,58 @@ function formatTime(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function auditTypeLabel(type: string): string {
+  if (type === 'user_request') return '用户指令';
+  if (type === 'intent_lock') return '圈定范围';
+  if (type === 'auto_allow') return '边缘纳入';
+  if (type === 'strict_block') return '严格拦截';
+  if (type === 'user_expand') return '用户扩展';
+  if (type === 'write') return '写入';
+  return type;
+}
+
+function formatTimeShort(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return iso;
+  }
+}
+
+function buildAuditChainSection(session: SessionAuditView): string {
+  const events = session.events;
+  const rows = events
+    .map((e) => {
+      const chain = traceSessionEvent(session, e.id);
+      const trace =
+        chain.length > 1
+          ? `<ul class="audit-trace">${chain
+              .slice(0, -1)
+              .reverse()
+              .map(
+                (c) =>
+                  `<li>← ${escapeHtml(auditTypeLabel(c.type))} · ${escapeHtml(sessionEventLabel(c))} · ${escapeHtml(formatTimeShort(c.at))}</li>`,
+              )
+              .join('')}</ul>`
+          : '';
+      return `<li class="audit-event audit-event--${escapeHtml(e.type)}">
+<span class="audit-time">${escapeHtml(formatTimeShort(e.at))}</span>
+<span class="audit-type">${escapeHtml(auditTypeLabel(e.type))}</span>
+<span class="audit-detail">${escapeHtml(sessionEventLabel(e))}</span>
+${trace}
+</li>`;
+    })
+    .join('');
+
+  return `<section class="panel panel--audit">
+<h2>因果审计链</h2>
+<p class="audit-meta"><strong>${escapeHtml(session.task)}</strong> · ${escapeHtml(session.user)} · ${session.mode === 'auto' ? '自动' : '确认'}模式 · 会话 ${escapeHtml(formatTime(session.session))}</p>
+<ul class="audit-events">${rows}</ul>
+<p class="footnote">从任意文件事件向上追溯，每一跳 <code>←</code> 指向上一决策；链起点始终是用户口述指令。</p>
+</section>`;
 }
 
 export function buildGuardRecordHtml(view: GuardStatsView, projectName: string): string {
@@ -77,6 +131,13 @@ button{border:1px solid var(--border);background:var(--surface);color:var(--fg);
 button.primary{background:var(--accent);border-color:transparent;color:#fff;font-weight:600}
 .events{list-style:none;margin:0;padding:0}.event{display:grid;grid-template-columns:88px 108px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);font-size:12px}
 .event:last-child{border-bottom:none}.event-kind{color:var(--warn);font-weight:600}.event--expand .event-kind{color:#5fd38d}.event-time{color:var(--muted)}.event-files{font-family:ui-monospace,monospace;word-break:break-all}
+.audit-meta{margin:0 0 14px;font-size:13px;color:var(--fg);line-height:1.5}.audit-events{list-style:none;margin:0;padding:0}
+.audit-event{padding:12px 0;border-bottom:1px solid var(--border);font-size:12px;display:grid;grid-template-columns:72px 72px 1fr;gap:8px;align-items:start}
+.audit-event:last-child{border-bottom:none}.audit-time{color:var(--muted);font-variant-numeric:tabular-nums}.audit-type{color:var(--accent);font-weight:600}
+.audit-event--user_request .audit-type{color:#5fd38d}.audit-event--strict_block .audit-type{color:var(--warn)}
+.audit-event--user_expand .audit-type{color:#5fd38d}.audit-detail{word-break:break-all;font-family:ui-monospace,monospace}
+.audit-trace{grid-column:1/-1;margin:8px 0 0;padding:0 0 0 12px;list-style:none;color:var(--muted);font-size:11px;line-height:1.55}
+.audit-trace li{margin:2px 0}.panel--audit{border-color:color-mix(in srgb,var(--accent) 35%,var(--border))}
 .empty{color:var(--muted);margin:0;font-size:13px}.footnote{color:var(--muted);font-size:11px;margin-top:8px}
 </style>
 </head>
@@ -92,6 +153,7 @@ button.primary{background:var(--accent);border-color:transparent;color:#fff;font
 <div class="actions"><button class="primary" id="share">复制分享卡片</button><button id="refresh">刷新</button><button id="timeline">打开泳道</button></div>
 <section class="panel"><h2>近 7 天</h2><div class="bars">${bars}</div><p class="footnote">柱高 = 当日越界尝试次数</p></section>
 <section class="panel"><h2>最近事件</h2>${events}</section>
+${view.sessionAudit ? buildAuditChainSection(view.sessionAudit) : '<section class="panel"><h2>因果审计链</h2><p class="empty">尚无会话审计。Agent 调用 <code>lock_intent</code> 后，用户指令会成为链的起点。</p></section>'}
 </div>
 <script>
 const vscode=acquireVsCodeApi();

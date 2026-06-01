@@ -13,14 +13,10 @@ import {
   gitInit,
   gitCommitAll,
   getGitConfig,
-  setLocalGitConfig,
+  isAuthorIdentityError,
 } from './gitRunner';
 import {
-  createRepoWithGh,
-  createRepoWithToken,
-  getGhUsername,
   getRemoteUrl,
-  ghAvailable,
   pushOrigin,
   sanitizeRepoName,
   setRemoteOrigin,
@@ -56,6 +52,8 @@ import { detectDevStartCommand } from './previewDev';
 import { flushPendingBoundaryWebview, syncMcpBoundaryFromDiskToWebview } from './boundaryWebviewSync';
 import { gitBranchDisplay } from './gitRunner';
 import { bootstrapGuardStats, buildGuardStatsView, onGuardStatsChanged } from './guardStats';
+import { readRepoSettings, writeRepoSettings } from './repoSettings';
+import { readGitignoreState, writeGitignoreState } from './gitignoreManager';
 
 type WebviewInbound =
   | { type: 'ready' }
@@ -67,11 +65,16 @@ type WebviewInbound =
   | { type: 'gitPreviewUi'; hash: string; devCommand?: string }
   | { type: 'gitSwitchBranch'; branchName: string }
   | { type: 'gitSwitchPrevious' }
-  | { type: 'gitCommit'; message: string; authorName: string; authorEmail: string }
+  | { type: 'gitCommit'; message: string }
   | { type: 'remoteWizardOpen' }
+  | { type: 'settingsOpen' }
+  | { type: 'settingsSave'; repoUrl: string }
   | { type: 'remoteTestSsh' }
   | { type: 'remoteGenerateKey' }
-  | { type: 'remotePublish'; mode: 'existing' | 'create'; repoUrl?: string; githubUser?: string; repoName?: string; token?: string }
+  | { type: 'remotePublish'; repoUrl?: string }
+  | { type: 'openIgnoreManager' }
+  | { type: 'loadIgnoreState' }
+  | { type: 'saveIgnoreState'; selectedPaths?: string[]; enabledDefaults?: string[]; custom?: string[] }
   | { type: 'requestOpenCommitDialog' }
   | { type: 'openExternalUrl'; url: string }
   | { type: 'revealFolder'; folderPath: string }
@@ -94,6 +97,7 @@ type WebviewInbound =
   | { type: 'guardCheck' }
   | { type: 'guardInsertCorrection' }
   | { type: 'guardRevertOverreach' }
+  | { type: 'clearWriteInterceptCache' }
   | { type: 'openGuardRecord' };
 
 export class HorsewhipTimeline {
@@ -120,6 +124,9 @@ export class HorsewhipTimeline {
 
   /** Avoid handshake + ready + watch all starting parallel git reloads. */
   private webviewBootLoadStarted = false;
+
+  /** Open ignore manager once webview is ready. */
+  private openIgnoreManagerOnReady = false;
 
   constructor(
     private readonly webview: vscode.Webview,
@@ -159,6 +166,7 @@ export class HorsewhipTimeline {
     ceremony?: 'task_complete';
     ceremonyOnly?: boolean;
     panelReadOnly?: boolean;
+    releaseAgentReadonly?: boolean;
   }): void {
     this.webview.postMessage({
       type: 'syncBoundaryFromHost',
@@ -168,7 +176,8 @@ export class HorsewhipTimeline {
       toast: payload.toast,
       ceremony: payload.ceremony,
       ceremonyOnly: Boolean(payload.ceremonyOnly),
-      panelReadOnly: Boolean(payload.panelReadOnly),
+      panelReadOnly: payload.panelReadOnly,
+      releaseAgentReadonly: Boolean(payload.releaseAgentReadonly),
     });
   }
 
@@ -290,6 +299,10 @@ export class HorsewhipTimeline {
     if (this.workspaceRoot) {
       flushPendingBoundaryWebview(this.workspaceRoot);
       void syncMcpBoundaryFromDiskToWebview(this.workspaceRoot);
+      if (this.openIgnoreManagerOnReady) {
+        this.openIgnoreManagerOnReady = false;
+        this.webview.postMessage({ type: 'openIgnoreManager' });
+      }
     }
   }
 
@@ -310,7 +323,7 @@ export class HorsewhipTimeline {
   }
 
   async loadFromGit(maxCount = 100): Promise<void> {
-    await this.reloadGitTimeline({ maxCount, offerRemote: true });
+    await this.reloadGitTimeline({ maxCount, offerRemote: false });
   }
 
   private resetWebviewSession(): void {
@@ -352,9 +365,7 @@ export class HorsewhipTimeline {
       });
 
       if (!log) {
-        const authorName = await getGitConfig(this.workspaceRoot, 'user.name');
-        const authorEmail = await getGitConfig(this.workspaceRoot, 'user.email');
-        this.webview.postMessage({ type: 'noCommits', authorName, authorEmail });
+        this.webview.postMessage({ type: 'noCommits' });
         await this.pushRepoStatus();
         return;
       }
@@ -396,12 +407,8 @@ export class HorsewhipTimeline {
 
   async openCommitDialog(): Promise<void> {
     if (!this.workspaceRoot) return;
-    const authorName = await getGitConfig(this.workspaceRoot, 'user.name');
-    const authorEmail = await getGitConfig(this.workspaceRoot, 'user.email');
     this.webview.postMessage({
       type: 'openCommitDialog',
-      authorName,
-      authorEmail,
       mode: 'quick',
     });
   }
@@ -409,13 +416,9 @@ export class HorsewhipTimeline {
   private async pushRepoStatus(): Promise<void> {
     if (!this.workspaceRoot) return;
     const status = await getRepoStatus(this.workspaceRoot);
-    const authorName = await getGitConfig(this.workspaceRoot, 'user.name');
-    const authorEmail = await getGitConfig(this.workspaceRoot, 'user.email');
     this.webview.postMessage({
       type: 'repoStatus',
       ...status,
-      authorName,
-      authorEmail,
       guardActive: isGuardActive(),
     });
     await this.pushGuardStats();
@@ -433,23 +436,41 @@ export class HorsewhipTimeline {
     });
   }
 
-  private async runGitCommit(message: string, authorName: string, authorEmail: string): Promise<void> {
+  private async pushIgnoreState(): Promise<void> {
+    if (!this.workspaceRoot) return;
+    const state = await readGitignoreState(this.workspaceRoot);
+    this.webview.postMessage({ type: 'ignoreState', ...state });
+  }
+
+  private async saveRepoSettings(repoUrl: string): Promise<void> {
+    if (!this.workspaceRoot) return;
+    const url = repoUrl.trim();
+    if (!url) {
+      await writeRepoSettings(this.workspaceRoot, { remoteSshUrl: undefined });
+      this.webview.postMessage({ type: 'settingsSaved', remoteSshUrl: '' });
+      return;
+    }
+    if (!/^git@[^:]+:[^/]+\/[^/]+\.git$/i.test(url)) {
+      throw new Error('Use SSH URL format: git@host:user/repo.git');
+    }
+    await writeRepoSettings(this.workspaceRoot, { remoteSshUrl: url });
+    await setRemoteOrigin(this.workspaceRoot, url);
+    this.webview.postMessage({ type: 'settingsSaved', remoteSshUrl: url });
+    await this.pushRepoStatus();
+  }
+
+  private async currentRemoteForPush(fallback?: string): Promise<string> {
+    if (!this.workspaceRoot) return '';
+    const fromMsg = (fallback ?? '').trim();
+    if (fromMsg) return fromMsg;
+    const settings = await readRepoSettings(this.workspaceRoot);
+    if (settings.remoteSshUrl) return settings.remoteSshUrl;
+    return (await getRemoteUrl(this.workspaceRoot)) ?? '';
+  }
+
+  private async runGitCommit(message: string): Promise<void> {
     if (!this.workspaceRoot) return;
     const cwd = this.workspaceRoot;
-    const name = authorName.trim();
-    const email = authorEmail.trim();
-
-    if (!name) {
-      this.webview.postMessage({ type: 'commitError', error: '请填写 Git 用户名' });
-      return;
-    }
-    if (!email) {
-      this.webview.postMessage({ type: 'commitError', error: '请填写 Git 邮箱' });
-      return;
-    }
-
-    await setLocalGitConfig(cwd, 'user.name', name);
-    await setLocalGitConfig(cwd, 'user.email', email);
 
     const mayCommit = await assertCommitAllowed(cwd);
     if (!mayCommit) {
@@ -462,31 +483,31 @@ export class HorsewhipTimeline {
       const { clearCommitBlockedMarker } = await import('./boundaryPersist');
       await clearCommitBlockedMarker(cwd);
       vscode.window.showInformationMessage(`horsewhip：已提交 — ${message}`);
-      await this.reloadGitTimeline({ offerRemote: true });
+      await this.reloadGitTimeline({ offerRemote: false });
       this.webview.postMessage({ type: 'commitDone', message });
     } catch (err) {
-      const text = err instanceof Error ? err.message : String(err);
+      let text = err instanceof Error ? err.message : String(err);
+      if (isAuthorIdentityError(err)) {
+        text = 'Git author identity is not configured. Run `git config user.name "Your Name"` and `git config user.email "you@example.com"` once in this repo.';
+      }
       this.webview.postMessage({ type: 'commitError', error: text });
       vscode.window.showErrorMessage(`提交失败：${text}`);
     }
   }
 
   private async remoteWizardPayload() {
-    const githubUser = (await getGhUsername()) ?? '';
-    const ghOk = await ghAvailable();
+    const settings = this.workspaceRoot ? await readRepoSettings(this.workspaceRoot) : {};
+    const remoteUrl = this.workspaceRoot ? ((await getRemoteUrl(this.workspaceRoot)) ?? '') : '';
     return {
       projectName: this.projectName,
-      githubUser,
-      ghAvailable: ghOk,
+      remoteUrl: settings.remoteSshUrl || remoteUrl,
     };
   }
 
   private async offerRemoteSetupIfNeeded(force = false): Promise<void> {
-    if (!this.workspaceRoot) return;
-    const remote = await getRemoteUrl(this.workspaceRoot);
-    if (remote && !force) return;
+    if (!this.workspaceRoot || !force) return;
     const payload = await this.remoteWizardPayload();
-    this.webview.postMessage({ type: 'offerRemoteSetup', ...payload });
+    this.webview.postMessage({ type: 'remoteWizardInit', ...payload, mode: 'push' });
   }
 
   private async postSshStatus(): Promise<void> {
@@ -521,45 +542,23 @@ export class HorsewhipTimeline {
     const cwd = this.workspaceRoot;
 
     try {
-      let remoteUrl = '';
-      let htmlUrl = '';
-
-      if (msg.mode === 'existing') {
-        remoteUrl = (msg.repoUrl ?? '').trim();
-        if (!/^git@github\.com:[^/]+\/[^/]+\.git$/i.test(remoteUrl)) {
-          throw new Error('请使用 SSH 地址，例如 git@github.com:用户名/仓库.git');
-        }
-        await setRemoteOrigin(cwd, remoteUrl);
-        await pushOrigin(cwd);
-        htmlUrl = remoteToHtmlUrl(remoteUrl) ?? '';
-      } else {
-        const repoName = sanitizeRepoName(msg.repoName ?? this.projectName);
-        const githubUser = (msg.githubUser ?? '').trim();
-        if (!githubUser) throw new Error('请填写 GitHub 用户名');
-
-        if (await ghAvailable()) {
-          remoteUrl = await createRepoWithGh(cwd, repoName);
-          htmlUrl = remoteToHtmlUrl(remoteUrl) ?? `https://github.com/${githubUser}/${repoName}`;
-        } else {
-          const token = (msg.token ?? '').trim();
-          if (!token) {
-            throw new Error('未检测到 gh 登录，请填写 GitHub Token（需 repo 权限）或先运行 gh auth login');
-          }
-          const created = await createRepoWithToken(token, repoName, false);
-          remoteUrl = created.sshUrl;
-          htmlUrl = created.htmlUrl;
-          await setRemoteOrigin(cwd, remoteUrl);
-          await pushOrigin(cwd);
-        }
+      const remoteUrl = await this.currentRemoteForPush(msg.repoUrl);
+      if (!remoteUrl) throw new Error('Please set an SSH remote URL first.');
+      if (!/^git@[^:]+:[^/]+\/[^/]+\.git$/i.test(remoteUrl)) {
+        throw new Error('Use SSH URL format: git@host:user/repo.git');
       }
+      await setRemoteOrigin(cwd, remoteUrl);
+      await writeRepoSettings(cwd, { remoteSshUrl: remoteUrl });
+      await pushOrigin(cwd);
+      const htmlUrl = remoteToHtmlUrl(remoteUrl) ?? '';
 
       this.webview.postMessage({ type: 'remotePublishDone', remoteUrl, htmlUrl });
       await this.pushRepoStatus();
-      vscode.window.showInformationMessage(`horsewhip：已发布到 ${remoteUrl}`);
+      vscode.window.showInformationMessage(`horsewhip：已推送到 ${remoteUrl}`);
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       this.webview.postMessage({ type: 'remotePublishError', error: text });
-      vscode.window.showErrorMessage(`发布失败：${text}`);
+      vscode.window.showErrorMessage(`推送失败：${text}`);
     }
   }
 
@@ -574,6 +573,8 @@ export class HorsewhipTimeline {
       try {
         await gitInit(root);
         await this.refresh();
+        this.openIgnoreManagerOnReady = true;
+        this.webview.postMessage({ type: 'openIgnoreManager' });
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err);
         vscode.window.showErrorMessage(`git init 失败：${text}`);
@@ -612,7 +613,32 @@ export class HorsewhipTimeline {
         this.webview.postMessage({ type: 'commitError', error: '请输入 commit 说明' });
         return;
       }
-      await this.runGitCommit(message, msg.authorName ?? '', msg.authorEmail ?? '');
+      await this.runGitCommit(message);
+      return;
+    }
+    if (msg.type === 'openIgnoreManager') {
+      await this.pushIgnoreState();
+      this.webview.postMessage({ type: 'openIgnoreManager' });
+      return;
+    }
+    if (msg.type === 'loadIgnoreState') {
+      await this.pushIgnoreState();
+      return;
+    }
+    if (msg.type === 'saveIgnoreState') {
+      if (!this.workspaceRoot) return;
+      try {
+        const state = await writeGitignoreState(this.workspaceRoot, {
+          selectedPaths: msg.selectedPaths,
+          enabledDefaults: msg.enabledDefaults,
+          custom: msg.custom,
+        });
+        this.webview.postMessage({ type: 'ignoreState', ...state });
+        vscode.window.showInformationMessage('horsewhip：.gitignore updated');
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        this.webview.postMessage({ type: 'ignoreError', error: text });
+      }
       return;
     }
     if (msg.type === 'requestOpenCommitDialog') {
@@ -662,7 +688,23 @@ export class HorsewhipTimeline {
     }
     if (msg.type === 'remoteWizardOpen') {
       const payload = await this.remoteWizardPayload();
-      this.webview.postMessage({ type: 'remoteWizardInit', ...payload });
+      this.webview.postMessage({ type: 'remoteWizardInit', ...payload, mode: 'push' });
+      return;
+    }
+    if (msg.type === 'settingsOpen') {
+      const payload = await this.remoteWizardPayload();
+      this.webview.postMessage({ type: 'remoteWizardInit', ...payload, mode: 'settings' });
+      return;
+    }
+    if (msg.type === 'settingsSave') {
+      if (!this.workspaceRoot) return;
+      try {
+        await this.saveRepoSettings(msg.repoUrl);
+        vscode.window.showInformationMessage('horsewhip：设置已保存');
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        this.webview.postMessage({ type: 'settingsError', error: text });
+      }
       return;
     }
     if (msg.type === 'remoteTestSsh') {
@@ -838,6 +880,15 @@ export class HorsewhipTimeline {
     if (msg.type === 'guardRevertOverreach') {
       if (!this.workspaceRoot) return;
       await revertOverreachFiles(this.workspaceRoot);
+      return;
+    }
+    if (msg.type === 'clearWriteInterceptCache') {
+      if (!this.workspaceRoot) return;
+      const { clearWriteInterceptCache } = await import('./boundaryEditGuard');
+      await clearWriteInterceptCache(this.workspaceRoot);
+      vscode.window.showInformationMessage(
+        'horsewhip：已清空写盘拦截缓存（仅插件本地状态）。',
+      );
       return;
     }
     if (msg.type === 'openGuardRecord') {

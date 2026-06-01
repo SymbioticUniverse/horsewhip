@@ -2286,26 +2286,72 @@ ${lines}
   function mcpPanelReadOnlyToast() {
     hw.showCopyToast?.("Agent \u5708\u5B9A\u4E2D \xB7 \u6CF3\u9053\u53EA\u8BFB\uFF0C\u8BF7\u7B49 Agent \u5B8C\u6210");
   }
+  function resolveLockNodeForBoundaryPath(rawPath) {
+    if (!hw.state.parsed || !rawPath) return null;
+    const path = hw.normalizeBoundaryNavPath?.(rawPath) ?? String(rawPath).replace(/\\/g, "/");
+    if (hw.isFolderBoundaryPath(path)) {
+      const stub = hw.buildFolderSelectionNode(path);
+      if (stub) return stub;
+      return Object.values(hw.state.nodeIndex || {}).find(
+        (n) => n.isFolderAggregate && (n.lanePath === path || n.lane?.path === path)
+      ) ?? null;
+    }
+    const filePath = path;
+    const parsed = hw.state.parsed;
+    const columnV = hw.latestVersionColumnForFile(parsed, filePath);
+    const lane = hw.state.catalog?.lanes?.find((l) => l.type === "file" && l.path === filePath) ?? null;
+    if (!lane) {
+      const matches = Object.values(hw.state.nodeIndex || {}).filter((n) => {
+        const primary = n.filePath || n.files?.[0];
+        return primary === filePath || n.files?.includes?.(filePath);
+      });
+      if (!matches.length) return null;
+      matches.sort(
+        (a, b) => (b.displayColumn ?? b.graphX ?? 0) - (a.displayColumn ?? a.graphX ?? 0)
+      );
+      return matches[0];
+    }
+    const commit = parsed.commits.find(
+      (c) => hw.columnsMatch(c.displayColumn ?? c.graphX, columnV) && c.files.some((f) => hw.fileMatchesLane(f, lane))
+    );
+    if (!commit) return null;
+    const nodeId = `${commit.hash}:${lane.path}`;
+    return hw.state.nodeIndex[nodeId] ?? {
+      id: nodeId,
+      hash: commit.hash,
+      displayColumn: commit.displayColumn ?? commit.graphX,
+      graphX: commit.displayColumn ?? commit.graphX,
+      lanePath: lane.path,
+      laneIndex: lane.laneIndex,
+      lane,
+      filePath,
+      files: commit.files.filter((f) => hw.fileMatchesLane(f, lane))
+    };
+  }
   function tryMapMcpPathsToNodes(paths) {
     if (!hw.state.parsed || !paths?.length) return;
     hw.refreshNodeIndex?.();
-    const want = new Set(paths.filter((p) => p && !hw.isFolderBoundaryPath(p)));
-    if (!want.size) return;
-    const nodes = Object.values(hw.state.nodeIndex || {});
-    want.forEach((filePath) => {
-      const node = nodes.find((n) => {
-        if (!n?.id || hw.state.lockedNodeIds.has(n.id)) return false;
-        const primary = n.filePath || n.files?.[0];
-        if (primary === filePath) return true;
-        return Array.isArray(n.files) && n.files.includes(filePath);
-      });
-      if (node?.id) hw.state.lockedNodeIds.add(node.id);
-    });
+    const lockedIds = /* @__PURE__ */ new Set();
+    for (const raw of paths) {
+      const node = hw.resolveLockNodeForBoundaryPath(raw);
+      if (!node?.id) continue;
+      if (!hw.state.nodeIndex[node.id]) hw.state.nodeIndex[node.id] = node;
+      lockedIds.add(node.id);
+    }
+    hw.state.lockedNodeIds.clear();
+    lockedIds.forEach((id) => hw.state.lockedNodeIds.add(id));
     if (hw.state.lockedNodeIds.size) {
       hw.state.lockTargets = hw.lockTargetsFromNodes(
         [...hw.state.lockedNodeIds].map((id) => hw.state.nodeIndex[id]).filter(Boolean)
       );
     }
+  }
+  function syncMcpLockVisuals() {
+    if (!hw.state.mcpBoundaryLocked) return;
+    const list = hw.getBoundaryFilesList();
+    if (!list.length) return;
+    hw.tryMapMcpPathsToNodes(list);
+    hw.updateSelectionVisuals();
   }
   function refreshMcpBoundaryAfterParse() {
     if (!hw.state.mcpBoundaryLocked) return;
@@ -2319,7 +2365,21 @@ ${lines}
   }
   function applyBoundaryFromHost(files, locked, options = {}) {
     const list = Array.isArray(files) ? files.filter(Boolean) : [];
-    if (options.ceremonyOnly) {
+    if (options.ceremonyOnly && !options.releaseAgentReadonly) {
+      if (options.playWhip) hw.playWhipCrackSound();
+      if (options.toast) hw.showCopyToast?.(options.toast);
+      return;
+    }
+    if (options.releaseAgentReadonly && locked && list.length) {
+      hw.state.selectedNodeIds.clear();
+      hw.state.boundaryFiles.clear();
+      list.forEach((p) => hw.state.boundaryFiles.add(p));
+      hw.tryMapMcpPathsToNodes(list);
+      hw.state.mcpBoundaryLocked = false;
+      document.body.classList.remove("hw-mcp-panel-readonly");
+      hw.syncBoundaryBar();
+      hw.syncGuardArmButton?.();
+      hw.updateSelectionVisuals();
       if (options.playWhip) hw.playWhipCrackSound();
       if (options.toast) hw.showCopyToast?.(options.toast);
       return;
@@ -2332,20 +2392,23 @@ ${lines}
       hw.state.boundaryFiles.clear();
       document.body.classList.remove("hw-mcp-panel-readonly");
       hw.syncBoundaryBar();
+      hw.syncGuardArmButton?.();
       hw.updateSelectionVisuals();
       if (options.playWhip) hw.playWhipCrackSound();
       return;
     }
-    hw.state.mcpBoundaryLocked = true;
     hw.state.lockedNodeIds.clear();
     hw.state.lockTargets = [];
     hw.state.boundaryFiles.clear();
     list.forEach((p) => hw.state.boundaryFiles.add(p));
     hw.tryMapMcpPathsToNodes(list);
-    document.body.classList.toggle("hw-mcp-panel-readonly", true);
+    const panelReadOnly = options.panelReadOnly !== false;
+    hw.state.mcpBoundaryLocked = panelReadOnly;
+    document.body.classList.toggle("hw-mcp-panel-readonly", panelReadOnly);
     hw.syncBoundaryBar();
+    hw.syncGuardArmButton?.();
     hw.updateSelectionVisuals();
-    hw.navigateMcpBoundaryPaths?.(list);
+    if (panelReadOnly) hw.navigateMcpBoundaryPaths?.(list);
     if (options.playWhip) hw.playWhipCrackSound();
     if (options.toast) hw.showCopyToast?.(options.toast);
   }
@@ -2361,10 +2424,6 @@ ${lines}
   }
   function pushBoundaryUnlockToPlugin() {
     if (!hw.isPluginHost() || !window.HorsewhipPluginBridge?.setBoundaryAllowlist) return;
-    if (isMcpPanelReadOnly()) {
-      mcpPanelReadOnlyToast();
-      return;
-    }
     window.HorsewhipPluginBridge.setBoundaryAllowlist([], false, []);
   }
   function pushBoundaryToPlugin() {
@@ -2410,9 +2469,9 @@ ${lines}
       hw.els.btnBoundaryCopy.title = mcpLocked ? "Agent \u5708\u5B9A\u4E2D\u4E0D\u53EF\u91CD\u65B0\u6325\u97AD" : locked ? "\u91CD\u65B0\u6325\u97AD\u5708\u5B9A\uFF08\u66FF\u6362\u5F53\u524D\u9501\u5B9A\u8303\u56F4\uFF09" : "\u6325\u97AD\u5708\u5B9A\uFF08\u4EC5\u6B64\u8303\u56F4\u53EF\u6539\uFF09";
     }
     if (hw.els.btnBoundaryClear) {
-      hw.els.btnBoundaryClear.disabled = mcpLocked;
+      hw.els.btnBoundaryClear.disabled = false;
       hw.els.btnBoundaryClear.textContent = locked ? "\u89E3\u9501" : "\u6E05\u7A7A";
-      hw.els.btnBoundaryClear.title = mcpLocked ? "Agent \u5708\u5B9A\u4E2D\u4E0D\u53EF\u89E3\u9501" : locked ? "\u89E3\u9664\u5708\u5B9A\uFF0C\u6062\u590D\u81EA\u7531\u6539\u7801" : "\u6E05\u7A7A\u70B9\u9009";
+      hw.els.btnBoundaryClear.title = mcpLocked ? "\u5F3A\u5236\u89E3\u9501\uFF0C\u63A5\u7BA1\u8FB9\u754C\uFF08Agent \u4ECD\u53EF\u80FD\u672A task_complete\uFF09" : locked ? "\u89E3\u9664\u5708\u5B9A\uFF0C\u6062\u590D\u81EA\u7531\u6539\u7801" : "\u6E05\u7A7A\u70B9\u9009";
     }
     if (hw.els.boundaryBar) {
       hw.els.boundaryBar.classList.toggle("hw-boundary--mcp-readonly", mcpLocked);
@@ -2467,7 +2526,9 @@ ${lines}
     hw.syncNodeRippleVisuals();
   }
   function clearNodeSelection() {
-    if (isMcpPanelReadOnly()) {
+    const mcpReadOnly = isMcpPanelReadOnly();
+    const locked = hw.isBoundaryLocked();
+    if (mcpReadOnly && !locked) {
       mcpPanelReadOnlyToast();
       return;
     }
@@ -2479,8 +2540,10 @@ ${lines}
     hw.state.boundaryFiles.clear();
     hw.state.lastSelectedNodeId = null;
     hw.state.pulseNodeId = null;
+    document.body.classList.remove("hw-mcp-panel-readonly");
     hw.pushBoundaryUnlockToPlugin();
     hw.syncBoundaryBar();
+    hw.syncGuardArmButton?.();
     hw.updateSelectionVisuals();
     hw.syncNodeRippleVisuals();
   }
@@ -2708,6 +2771,10 @@ git reset --hard ${hash}`;
     });
   }
   function updateSelectionVisuals() {
+    if (hw.state.mcpBoundaryLocked) {
+      const list = hw.getBoundaryFilesList();
+      if (list.length) hw.tryMapMcpPathsToNodes(list);
+    }
     const bundle = hw.state.selectedLink;
     d3.selectAll(".node-selection-ring").remove();
     d3.selectAll(".node-group").classed("node-group--selected", function() {
@@ -2757,7 +2824,9 @@ git reset --hard ${hash}`;
     lockTargetsFromNodes,
     pathsFromNodeIds,
     rebuildBoundaryFromNodes,
+    resolveLockNodeForBoundaryPath,
     tryMapMcpPathsToNodes,
+    syncMcpLockVisuals,
     refreshMcpBoundaryAfterParse,
     applyBoundaryFromHost,
     isBoundaryLocked,
@@ -2885,6 +2954,7 @@ git reset --hard ${hash}`;
     if (!visible.length) return;
     visible.sort((a, b) => a.laneIndex - b.laneIndex);
     focusBoundaryPathView(visible[0].path, { allowScroll: false });
+    hw.syncMcpLockVisuals?.();
   }
   function navigateMcpBoundaryPaths(paths) {
     if (!hw.isPluginHost() || !paths?.length || !hw.state.parsed) return;

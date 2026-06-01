@@ -23,7 +23,16 @@
 
 打开你的 **Git 项目文件夹** 后，守门自动激活（不必先点侧栏）。
 
-**完整版（Vibecode / Claude Code + Agent）**：命令 **Horsewhip: 配置 Agent（MCP + Skill）** → 重载窗口。改代码前在对话输入 **`/horsewhip <任务>`** 强制圈地（见 [agent-setup.md](./agent-setup.md)）。详见 [agent-setup.md](./agent-setup.md)。
+**完整版（Vibecode / Claude Code + Agent）**：安装插件后运行 **配置 Agent**，或 **复制 Agent 一句话配置指令** 粘贴给 AI。改代码前：
+
+| 命令 | 相位 | 用途 |
+|------|------|------|
+| **`/horsewhip-lock <任务>`** | **生长相** | 解耦全锁；**用户本人 commit** |
+| **`/horsewhip-lock-auto <任务>`** | **生长 · 全自动** | 全锁 + MCP `finish_auto` 代 commit |
+| **`/horsewhip-auto <任务>`** | **整理 · 全自动** | 圈定整理 + MCP `finish_auto` 代 commit |
+| **`/horsewhip <任务>`** | **整理相 / 圈定** | 挥鞭圈范围，圈内可改可删可 refactor |
+
+两相位配合：**全锁生长，挥鞭整理。** 详见 [decouple-architecture.md](./decouple-architecture.md) · [agent-setup.md](./agent-setup.md)。
 
 **守护记录**：泳道顶栏 **「守护记录」** 按钮（有拦截时显示次数）→ 切换到仪表盘；或命令 **Horsewhip: 守护记录**。
 
@@ -32,8 +41,6 @@
 ## 2. 打开泳道
 
 活动栏 **Horsewhip** → 打开时间轴（或命令 `Horsewhip: Open Timeline`）。
-
-网页 Demo（无守门）：克隆本仓库 → `open index.html`。
 
 ---
 
@@ -86,3 +93,22 @@ git push   # 有 origin 时
 - [ ] 只改圈内文件
 - [ ] **本人** commit（有 origin 则 push）
 - [ ] 守门通过
+
+---
+
+## 7. 两相位（生长 / 整理）
+
+Horsewhip Agent 有两种 **物理相位**，解决不同问题：
+
+```
+/horsewhip-lock  →  生长：全锁，只新建，文档当主干
+       ↓
+/horsewhip       →  整理：圈定新层，删并 refactor，收束屎山
+```
+
+| 相位 | 命令 | 何时用 |
+|------|------|--------|
+| **生长** | `/horsewhip-lock` | 加新能力、不动 legacy |
+| **整理** | `/horsewhip` | 新层稳定后，圈内清理/合并 |
+
+完整说明：[decouple-architecture.md](./decouple-architecture.md)

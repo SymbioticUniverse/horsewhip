@@ -1,6 +1,33 @@
 # Horsewhip Agent 配置指南
 
-完整版 = **VS Code 插件** + **MCP Server** + **Skill**。2.1.x 起 MCP 与 Skill **内嵌在插件 VSIX**，由扩展一键写入项目，无需 clone 产品仓。
+完整版 = **VS Code 插件** + **MCP Server** + **Skill**。3.0.0 起 MCP 与 Skill **内嵌在插件 VSIX**，由扩展一键写入项目，无需 clone 产品仓。
+
+---
+
+## 一句话入门（最低门槛）
+
+**MCP + Skill 已内嵌在 Horsewhip 插件 VSIX**，无需 clone 本仓库。
+
+| 你要做的 | 操作 |
+|----------|------|
+| 自己配 | 命令面板 → **Horsewhip: 配置 Agent（MCP + Skill）** → 重载 |
+| 让 AI 配 | 命令面板 → **Horsewhip: 复制 Agent 一句话配置指令** → 粘贴给 Cursor/Claude |
+| AI 跑终端 | 打开 Git 项目后读 `.git/horsewhip/bundled-agent.json`，运行其中的 `setupScript` |
+
+复制给 AI 的推荐句式（也可从 `bundled-agent.json` 的 `userPrompt` 字段读取）：
+
+```text
+我已在 VS Code/Cursor 安装 Horsewhip 插件。请在本项目执行 VS Code 命令「Horsewhip: 配置 Agent（MCP + Skill）」（命令 ID: horsewhip.setupAgent），完成后提醒我重载窗口并在 MCP 设置里启用 horsewhip。改代码前请用 /horsewhip <任务>。
+```
+
+插件内嵌资源（相对扩展安装目录）：
+
+| 资源 | 路径 |
+|------|------|
+| MCP | `media/mcp/dist/index.js` |
+| Skill | `media/skills/horsewhip/` |
+| 斜杠命令 | `media/commands/horsewhip.md` |
+| CLI 配置 | `media/setup-agent-from-bundle.mjs` |
 
 ---
 
@@ -28,6 +55,8 @@
 | `.cursor/skills/horsewhip/` | Cursor Skill |
 | `.claude/skills/horsewhip/` | Claude Skill |
 | `.cursor/commands/horsewhip.md` | Cursor **`/horsewhip`** 斜杠命令（强制走边界流程） |
+| `.claude/commands/horsewhip.md` | Claude Code **`/horsewhip`** 斜杠命令 |
+| `.git/horsewhip/bundled-agent.json` | 插件内嵌路径 + **一句话配置指令**（打开 Git 项目时写入，勿提交） |
 | `.git/horsewhip/agent-setup.json` | 配置审计戳（版本、哈希、时间，**勿提交**） |
 
 MCP 环境变量：
@@ -49,7 +78,7 @@ Skill 是 **软约束** — Agent 可能「知道有 horsewhip」但不自动执
 | 客户端 | 机制 |
 |--------|------|
 | **Cursor / Vibecode** | `.cursor/commands/horsewhip.md` → 输入 `/` 选 **horsewhip**，或直接打 `/horsewhip …` |
-| **Claude Code** | `.claude/skills/horsewhip/` → 输入 **`/horsewhip`**（Skill 斜杠） |
+| **Claude Code** | `.claude/commands/horsewhip.md` + `.claude/skills/horsewhip/` → **`/horsewhip`** |
 
 配置 Agent 时会写入 Cursor 斜杠命令；Claude 侧用 Skill 同名斜杠即可。  
 **未加 `/horsewhip` 的普通对话不会自动圈地** — 这是设计取舍（避免每个小问都 lock）。
@@ -100,7 +129,7 @@ npm run setup:agent -- --project /path/to/app --from-extension ./extension
 
 ---
 
-## 6. 完整性校验与篡改响应（2.1.2+）
+## 6. 完整性校验与篡改响应（3.0.0+）
 
 检测到 **`stale_hash`** 时：
 
@@ -132,4 +161,4 @@ flowchart LR
 
 ---
 
-*horsewhip · Agent 分发 · 2.1.x*
+*horsewhip · Agent 分发 · 3.0.0*

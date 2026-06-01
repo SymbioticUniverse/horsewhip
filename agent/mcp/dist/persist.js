@@ -3,11 +3,16 @@ import * as path from 'node:path';
 const GIT_META_DIR = path.join('.git', 'horsewhip');
 const ALLOWLIST_NAME = 'allowlist.json';
 const MCP_SIGNAL_NAME = 'mcp-signal.json';
+const BOUNDARY_SYNC_NAME = 'sync.json';
+const AUDIT_CHAIN_NAME = 'audit-chain.jsonl';
 export function allowlistFilePath(workspaceRoot) {
     return path.join(workspaceRoot, GIT_META_DIR, ALLOWLIST_NAME);
 }
 export function mcpSignalFilePath(workspaceRoot) {
     return path.join(workspaceRoot, GIT_META_DIR, MCP_SIGNAL_NAME);
+}
+export function boundarySyncFilePath(workspaceRoot) {
+    return path.join(workspaceRoot, GIT_META_DIR, BOUNDARY_SYNC_NAME);
 }
 export function editBlockedFilePath(workspaceRoot) {
     return path.join(workspaceRoot, GIT_META_DIR, 'edit-blocked.json');
@@ -24,11 +29,149 @@ export async function readAllowlistRecord(workspaceRoot) {
         return null;
     }
 }
+export async function releaseAgentSession(workspaceRoot) {
+    const rec = await readAllowlistRecord(workspaceRoot);
+    if (!rec?.locked)
+        return;
+    if (rec.lockMode !== 'full' && rec.mode !== 'append-only' && !(rec.allowed?.length ?? 0))
+        return;
+    const file = allowlistFilePath(workspaceRoot);
+    const payload = {
+        ...rec,
+        updatedAt: new Date().toISOString(),
+        agentSessionActive: false,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+}
+export function auditChainFilePath(workspaceRoot) {
+    return path.join(workspaceRoot, GIT_META_DIR, AUDIT_CHAIN_NAME);
+}
+export async function appendAuditEvent(workspaceRoot, event) {
+    const file = auditChainFilePath(workspaceRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const line = {
+        version: 1,
+        at: new Date().toISOString(),
+        ...event,
+    };
+    await fs.appendFile(file, `${JSON.stringify(line)}\n`, 'utf8');
+}
+/** Fully clear lock state (unlock / before a fresh intent lock). */
+export async function clearAllowlistRecord(workspaceRoot) {
+    const file = allowlistFilePath(workspaceRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const payload = {
+        version: 2,
+        updatedAt: new Date().toISOString(),
+        allowed: [],
+        guardActive: true,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
+export async function persistIntentAllowlist(workspaceRoot, input, locked = true) {
+    const file = allowlistFilePath(workspaceRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const allowed = [...new Set([...input.strict, ...input.warn])].sort((a, b) => a.localeCompare(b));
+    const isLocked = locked && allowed.length > 0;
+    // Replace entire record — never merge with prior lock_decouple / task allowlist.
+    const payload = {
+        version: 3,
+        updatedAt: new Date().toISOString(),
+        allowed,
+        locked: isLocked ? true : undefined,
+        guardActive: true,
+        lockSource: isLocked ? 'mcp' : undefined,
+        agentSessionActive: isLocked ? true : undefined,
+        task: input.task,
+        touch: [...input.touch],
+        tiers: { strict: [...input.strict], warn: [...input.warn] },
+        autoMode: input.autoMode ? true : undefined,
+        lockMode: undefined,
+        mode: undefined,
+        frozenAt: undefined,
+        gitTrackedCount: undefined,
+        targets: undefined,
+        currentBranch: undefined,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
+export async function mergeIntentAllowlist(workspaceRoot, addedPaths) {
+    const rec = await readAllowlistRecord(workspaceRoot);
+    if (!rec?.locked)
+        return null;
+    const merged = [...new Set([...(rec.allowed ?? []), ...addedPaths])].sort((a, b) => a.localeCompare(b));
+    const file = allowlistFilePath(workspaceRoot);
+    const payload = {
+        ...rec,
+        version: rec.tiers ? 3 : rec.version,
+        updatedAt: new Date().toISOString(),
+        allowed: merged,
+        locked: true,
+        lockMode: rec.tiers ? undefined : rec.lockMode,
+        mode: rec.tiers ? undefined : rec.mode,
+        frozenAt: rec.tiers ? undefined : rec.frozenAt,
+        tiers: rec.tiers
+            ? {
+                strict: [...new Set([...(rec.tiers.strict ?? []), ...addedPaths])].sort((a, b) => a.localeCompare(b)),
+                warn: [...(rec.tiers.warn ?? [])],
+            }
+            : undefined,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
+/** 解耦架构：默认全锁 — 全部已跟踪文件只读，allowed 仅存 expand 解锁的老文件。 */
+export async function persistDecoupleLock(workspaceRoot, input = {}) {
+    const file = allowlistFilePath(workspaceRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const at = new Date().toISOString();
+    const payload = {
+        version: 3,
+        updatedAt: at,
+        allowed: [],
+        locked: true,
+        guardActive: true,
+        lockSource: 'mcp',
+        agentSessionActive: true,
+        lockMode: 'full',
+        task: input.task ?? '解耦架构',
+        frozenAt: at,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
+/** 追加模式：默认全锁已有文件，允许新建，解锁的老文件才可改。 */
+export async function persistAppendOnlyAllowlist(workspaceRoot, input) {
+    const file = allowlistFilePath(workspaceRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const at = new Date().toISOString();
+    const payload = {
+        version: 4,
+        updatedAt: at,
+        allowed: [],
+        locked: true,
+        guardActive: true,
+        lockSource: 'mcp',
+        agentSessionActive: true,
+        mode: 'append-only',
+        gitTrackedCount: input.gitFiles.length,
+        task: input.task,
+        autoMode: input.autoMode ? true : undefined,
+        frozenAt: at,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
 export async function persistAllowlist(workspaceRoot, allowed, locked, guardActive = true) {
+    if (!locked) {
+        return clearAllowlistRecord(workspaceRoot);
+    }
     const file = allowlistFilePath(workspaceRoot);
     await fs.mkdir(path.dirname(file), { recursive: true });
     const sortedAllowed = [...new Set(allowed.filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const isLocked = locked && sortedAllowed.length > 0;
+    const isLocked = sortedAllowed.length > 0;
     const payload = {
         version: 2,
         updatedAt: new Date().toISOString(),
@@ -36,6 +179,7 @@ export async function persistAllowlist(workspaceRoot, allowed, locked, guardActi
         locked: isLocked ? true : undefined,
         guardActive: guardActive ? true : undefined,
         lockSource: isLocked ? 'mcp' : undefined,
+        agentSessionActive: isLocked ? true : undefined,
     };
     await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
     return payload;
@@ -49,6 +193,35 @@ export async function writeMcpSignal(workspaceRoot, payload) {
         ...payload,
     };
     await fs.writeFile(file, `${JSON.stringify(body, null, 2)}\n`, 'utf8');
+}
+export async function writeBoundarySync(workspaceRoot, payload) {
+    const file = boundarySyncFilePath(workspaceRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const body = {
+        version: 1,
+        at: new Date().toISOString(),
+        ...payload,
+    };
+    await fs.writeFile(file, `${JSON.stringify(body, null, 2)}\n`, 'utf8');
+}
+export async function writeBoundarySyncFromAllowlist(workspaceRoot, action, options = {}) {
+    const rec = await readAllowlistRecord(workspaceRoot);
+    const lockMode = rec?.lockMode === 'full' ? 'full' : 'pasture';
+    const mode = rec?.mode === 'append-only' ? 'append-only' : 'pasture';
+    const allowed = [...new Set((rec?.allowed ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const locked = Boolean(rec?.locked) && (lockMode === 'full' || mode === 'append-only' || allowed.length > 0);
+    await writeBoundarySync(workspaceRoot, {
+        source: 'mcp',
+        action,
+        lockMode,
+        mode,
+        locked,
+        allowed,
+        clearEditBlocked: options.clearEditBlocked,
+        retryWrite: options.retryWrite,
+        blockedPath: options.blockedPath,
+        blockedReason: options.blockedReason,
+    });
 }
 export async function readEditBlocked(workspaceRoot) {
     try {

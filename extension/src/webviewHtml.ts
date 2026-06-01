@@ -21,15 +21,15 @@ export function buildGateHtml(
   folderName?: string,
 ): string {
   const isNoGit = reason === 'no-git';
-  const title = isNoGit ? '需要先建立 Git 仓库' : '需要先打开工作区';
+  const title = isNoGit ? 'Initialize repository' : 'Open workspace folder';
   const body = isNoGit
-    ? `Horsewhip 只读取<strong>当前工作区</strong>内的 Git 历史。${folderName ? `文件夹 <code>${folderName}</code> ` : ''}尚无 <code>.git</code>，请在项目根目录执行：<br><br><code>git init</code>`
-    : '请使用 <strong>文件 → 打开文件夹</strong> 选择项目目录。Horsewhip 只分析该工作区内的文件。';
+    ? `Start with a single click. ${folderName ? `Folder <code>${folderName}</code> ` : ''}is not a Git repo yet.`
+    : 'Open a project folder first. Horsewhip works on the current workspace only.';
   const action = isNoGit ? 'gateGitInit' : 'gateOpenFolder';
-  const btnLabel = isNoGit ? '执行 git init' : '打开文件夹';
+  const btnLabel = isNoGit ? 'Initialize Git' : 'Open Folder';
 
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="${csp(webview)}">
@@ -53,7 +53,7 @@ export function buildGateHtml(
 </head>
 <body>
   <div class="card">
-    <h1>Horsewhip</h1>
+    <h1>${title}</h1>
     <p>${body}</p>
     <button type="button" id="gate-btn">${btnLabel}</button>
   </div>
@@ -429,18 +429,8 @@ export function buildTimelineHtml(
       background: #12141a; border: 1px solid rgba(255,255,255,.1);
       border-radius: 10px; padding: 20px; box-shadow: 0 12px 40px rgba(0,0,0,.45);
     }
-    .remote-wizard__title { margin: 0 0 8px; font-size: 16px; font-weight: 600; color: #f97316; }
-    .remote-wizard__desc { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: #9aa3b2; }
-    .remote-wizard__desc code, .remote-wizard__steps code { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #c4cad6; }
-    .remote-wizard__steps { margin: 0 0 12px; padding-left: 18px; font-size: 12px; line-height: 1.6; color: #9aa3b2; }
-    .remote-wizard__status { margin: 0 0 10px; font-size: 12px; color: #6d7ce8; }
+    .remote-wizard__title { margin: 0 0 12px; font-size: 16px; font-weight: 600; color: #f97316; }
     .remote-wizard__error { margin: 0 0 10px; font-size: 12px; color: #f87171; min-height: 1.2em; }
-    .remote-wizard__pubkey {
-      width: 100%; box-sizing: border-box; min-height: 72px; margin-bottom: 8px;
-      padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.12);
-      background: #07080a; color: #c4cad6; font: 400 11px/1.45 'JetBrains Mono', monospace;
-      resize: vertical;
-    }
     .remote-wizard__field { margin-bottom: 10px; }
     .remote-wizard__label { display: block; margin-bottom: 4px; font-size: 11px; color: #9aa3b2; }
     .remote-wizard__input {
@@ -456,6 +446,35 @@ export function buildTimelineHtml(
     .remote-wizard__btn--ghost { background: transparent; border: 1px solid rgba(255,255,255,.14); color: #c4cad6; }
     .remote-wizard__btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .remote-wizard__panel[hidden] { display: none !important; }
+    .ignore-tree {
+      max-height: 48vh;
+      overflow: auto;
+      padding: 8px;
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 6px;
+      background: #07080a;
+    }
+    .ignore-tree ul {
+      list-style: none;
+      margin: 0;
+      padding-left: 16px;
+    }
+    .ignore-tree > ul { padding-left: 0; }
+    .ignore-tree li { margin: 2px 0; }
+    .ignore-tree details > summary {
+      list-style: none;
+      cursor: pointer;
+    }
+    .ignore-tree details > summary::-webkit-details-marker { display: none; }
+    .ignore-tree__label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font: 500 12px/1.4 Inter, sans-serif;
+      color: #cfd6e4;
+      user-select: none;
+    }
+    .ignore-tree__label input { margin: 0; }
   </style>
 </head>
 <body class="hw-plugin hw-per-lane-v hw-guard-active">
@@ -481,13 +500,14 @@ export function buildTimelineHtml(
       <button type="button" class="plugin-bar__btn" id="btn-guard-check" title="对比 git 改动与泳道边界">检查越界</button>
       <button type="button" class="plugin-bar__btn" id="btn-guard-correct" hidden title="把越界纠正文案插入 Chat">插入纠正</button>
       <button type="button" class="plugin-bar__btn" id="btn-guard-revert" hidden title="还原越界文件到 HEAD">还原越界</button>
+      <button type="button" class="plugin-bar__btn" id="btn-guard-clear-cache" title="人工清空本地写盘拦截缓存">清缓存</button>
       <button type="button" class="plugin-bar__btn plugin-bar__btn--record" id="btn-guard-record" title="查看越界尝试与拦截统计">守护记录</button>
     </span>
     <div class="plugin-bar__actions">
-      <button type="button" class="plugin-bar__btn plugin-bar__btn--accent" id="btn-restore-env" hidden title="从预览 commit 回到之前的分支（git switch -）">恢复工作区</button>
-      <button type="button" class="plugin-bar__btn" id="btn-commit-open" hidden title="提交当前更改">提交</button>
+      <button type="button" class="plugin-bar__btn plugin-bar__btn--accent" id="btn-restore-env" hidden title="Return to previous branch (git switch -)">Restore Workspace</button>
+      <button type="button" class="plugin-bar__btn" id="btn-commit-open" hidden title="Commit current changes">Commit</button>
       <button type="button" class="plugin-bar__btn" id="btn-open-github" hidden title="在浏览器打开 GitHub 仓库">GitHub</button>
-      <button type="button" class="plugin-bar__btn" id="btn-remote-setup">发布</button>
+      <button type="button" class="plugin-bar__btn" id="btn-open-ignore" title="Open .gitignore manager">Ignore</button>
     </div>
   </div>
   <div class="hw-boundary" id="hw-boundary" hidden>
@@ -585,90 +605,42 @@ export function buildTimelineHtml(
   </div>
   <div class="commit-prompt" id="commit-prompt" hidden>
     <div class="commit-prompt__card">
-      <h2 class="commit-prompt__title" id="commit-title">创建首次 commit</h2>
-      <p class="commit-prompt__desc" id="commit-desc">尚无 commit — 需要至少一次提交才能绘制泳道。填写作者信息并提交（<code>git add -A</code>；作者信息仅保存在<strong>本仓库</strong>）。</p>
+      <h2 class="commit-prompt__title" id="commit-title">Create commit</h2>
+      <p class="commit-prompt__desc" id="commit-desc">Enter a commit message. Horsewhip runs <code>git add -A</code> and commits. If git author identity is missing, configure it once in this repository.</p>
       <p class="commit-prompt__error" id="commit-error"></p>
       <div class="commit-prompt__field">
-        <label class="commit-prompt__label" for="commit-author-name">Git 用户名</label>
-        <input type="text" class="commit-prompt__input" id="commit-author-name" placeholder="例如：Su" autocomplete="name">
+        <label class="commit-prompt__label" for="commit-message">Commit message</label>
+        <input type="text" class="commit-prompt__input" id="commit-message" placeholder="e.g. initial commit" autocomplete="off">
       </div>
-      <div class="commit-prompt__field">
-        <label class="commit-prompt__label" for="commit-author-email">Git 邮箱</label>
-        <input type="email" class="commit-prompt__input" id="commit-author-email" placeholder="例如：you@example.com" autocomplete="email">
+      <button type="button" class="commit-prompt__btn" id="btn-commit">Commit</button>
+    </div>
+  </div>
+  <div class="remote-wizard" id="ignore-manager" hidden>
+    <div class="remote-wizard__card">
+      <div class="remote-wizard__panel">
+        <h2 class="remote-wizard__title">.gitignore Manager</h2>
+        <div id="ignore-tree" class="ignore-tree"></div>
+        <p class="remote-wizard__error" id="ignore-error"></p>
+        <div class="remote-wizard__row">
+          <button type="button" class="remote-wizard__btn" id="ignore-save">Add</button>
+          <button type="button" class="remote-wizard__btn remote-wizard__btn--ghost" id="ignore-close">Close</button>
+        </div>
       </div>
-      <p class="commit-prompt__hint">仅保存在当前项目的 <code>.git/config</code>，不修改全局设置</p>
-      <div class="commit-prompt__field">
-        <label class="commit-prompt__label" for="commit-message">Commit 说明</label>
-        <input type="text" class="commit-prompt__input" id="commit-message" placeholder="例如：initial commit" autocomplete="off">
-      </div>
-      <button type="button" class="commit-prompt__btn" id="btn-commit">提交</button>
     </div>
   </div>
   <div class="remote-wizard" id="remote-wizard" hidden>
     <div class="remote-wizard__card">
-      <div class="remote-wizard__panel" id="remote-panel-ask">
-        <h2 class="remote-wizard__title">发布到 GitHub</h2>
-        <p class="remote-wizard__desc">是否使用 <strong>SSH</strong> 连接 GitHub？（推荐，地址形如 <code>git@github.com:用户/仓库.git</code>）</p>
-        <p class="remote-wizard__error" id="remote-error"></p>
-        <div class="remote-wizard__row">
-          <button type="button" class="remote-wizard__btn" id="remote-btn-use-ssh">使用 SSH</button>
-          <button type="button" class="remote-wizard__btn remote-wizard__btn--ghost" id="remote-btn-skip">暂不发布</button>
-        </div>
-      </div>
-      <div class="remote-wizard__panel" id="remote-panel-ssh" hidden>
-        <h2 class="remote-wizard__title">配置 SSH</h2>
-        <p class="remote-wizard__status" id="remote-ssh-status">检测中…</p>
-        <ol class="remote-wizard__steps">
-          <li>点击下方「生成 / 复制公钥」</li>
-          <li>打开 <strong>GitHub → Settings → SSH and GPG keys → New SSH key</strong></li>
-          <li>Title 随意，Key 里 <strong>粘贴</strong> 复制的公钥 → Add SSH key</li>
-          <li>回到 Horsewhip，点击「检测 SSH」</li>
-        </ol>
-        <textarea class="remote-wizard__pubkey" id="remote-pubkey" readonly placeholder="公钥将显示在这里…"></textarea>
-        <div class="remote-wizard__row">
-          <button type="button" class="remote-wizard__btn" id="remote-btn-gen-key">生成 / 复制公钥</button>
-          <button type="button" class="remote-wizard__btn remote-wizard__btn--ghost" id="remote-btn-test-ssh">检测 SSH</button>
-        </div>
-        <div class="remote-wizard__row">
-          <button type="button" class="remote-wizard__btn" id="remote-btn-ssh-next" disabled>SSH 已就绪，下一步</button>
-        </div>
-      </div>
-      <div class="remote-wizard__panel" id="remote-panel-repo" hidden>
-        <h2 class="remote-wizard__title">远程仓库</h2>
-        <p class="remote-wizard__desc">填写已有 SSH 远程地址，或由 Horsewhip 按<strong>项目文件夹名</strong>在 GitHub 新建<strong>公开</strong>仓库。</p>
+      <div class="remote-wizard__panel" id="remote-panel-main">
+        <h2 class="remote-wizard__title" id="remote-title">Push</h2>
         <div class="remote-wizard__field">
-          <label class="remote-wizard__label"><input type="radio" name="remote-mode" id="remote-mode-existing" value="existing" checked> 已有仓库地址</label>
-        </div>
-        <input type="text" class="remote-wizard__input" id="remote-repo-url" placeholder="git@github.com:用户名/仓库.git">
-        <div class="remote-wizard__field" style="margin-top:12px">
-          <label class="remote-wizard__label"><input type="radio" name="remote-mode" id="remote-mode-create" value="create"> 新建开源仓库</label>
-        </div>
-        <div id="remote-create-fields">
-          <div class="remote-wizard__field">
-            <label class="remote-wizard__label" for="remote-github-user">GitHub 用户名</label>
-            <input type="text" class="remote-wizard__input" id="remote-github-user" placeholder="例如：waitamomentC">
-          </div>
-          <div class="remote-wizard__field">
-            <label class="remote-wizard__label" for="remote-repo-name">仓库名（默认项目名）</label>
-            <input type="text" class="remote-wizard__input" id="remote-repo-name" placeholder="TEXT">
-          </div>
-          <div class="remote-wizard__field">
-            <label class="remote-wizard__label" for="remote-github-token">GitHub Token（未安装 gh 时需要）</label>
-            <input type="password" class="remote-wizard__input" id="remote-github-token" placeholder="ghp_… 或 github_pat_…" autocomplete="off">
-          </div>
-          <p class="remote-wizard__desc" style="margin-top:0;font-size:11px">已安装并登录 <code>gh</code> 时可留空 Token。</p>
+          <label class="remote-wizard__label" for="remote-repo-url">SSH URL</label>
+          <input type="text" class="remote-wizard__input" id="remote-repo-url" placeholder="git@github.com:user/repo.git">
         </div>
         <p class="remote-wizard__error" id="remote-repo-error"></p>
         <div class="remote-wizard__row">
-          <button type="button" class="remote-wizard__btn" id="remote-btn-publish">添加 remote 并 push</button>
-        </div>
-      </div>
-      <div class="remote-wizard__panel" id="remote-panel-done" hidden>
-        <h2 class="remote-wizard__title">发布成功</h2>
-        <p class="remote-wizard__desc" id="remote-done-desc"></p>
-        <div class="remote-wizard__row">
-          <button type="button" class="remote-wizard__btn" id="remote-btn-open-github">在浏览器打开 GitHub</button>
-          <button type="button" class="remote-wizard__btn remote-wizard__btn--ghost" id="remote-btn-done">完成</button>
+          <button type="button" class="remote-wizard__btn remote-wizard__btn--ghost" id="remote-btn-save">Add</button>
+          <button type="button" class="remote-wizard__btn" id="remote-btn-publish">Push</button>
+          <button type="button" class="remote-wizard__btn remote-wizard__btn--ghost" id="remote-btn-done">Close</button>
         </div>
       </div>
     </div>

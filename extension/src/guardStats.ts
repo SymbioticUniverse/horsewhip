@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { buildSessionAuditView, type SessionAuditView } from './sessionAudit';
 
 const STATS_NAME = 'guard-stats.json';
 const MAX_EVENTS = 120;
@@ -49,6 +50,7 @@ export type GuardStatsView = {
   week: Array<{ day: string; label: string; attempts: number; blocked: number }>;
   events: GuardStatsEvent[];
   workspaceRoot: string;
+  sessionAudit: SessionAuditView | null;
 };
 
 const statsCache = new Map<string, GuardStatsFile>();
@@ -244,6 +246,7 @@ export async function buildGuardStatsView(workspaceRoot: string): Promise<GuardS
     week,
     events: stats.events.slice(0, 30),
     workspaceRoot,
+    sessionAudit: await buildSessionAuditView(workspaceRoot),
   };
 }
 

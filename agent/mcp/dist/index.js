@@ -1,15 +1,19 @@
 #!/usr/bin/env node
+import * as fs from 'node:fs/promises';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { persistAllowlist, readAllowlistRecord, readEditBlocked, writeMcpSignal, } from './persist.js';
+import { allowlistFilePath, clearAllowlistRecord, mergeIntentAllowlist, persistAllowlist, persistAppendOnlyAllowlist, persistDecoupleLock, persistIntentAllowlist, readAllowlistRecord, readEditBlocked, releaseAgentSession, writeBoundarySyncFromAllowlist, writeMcpSignal, } from './persist.js';
 import { assertMcpIntegrityOrExit } from './integrity.js';
+import { horsewhipAutoCommit } from './autoCommit.js';
+import { resolveExpandPaths, validateIntentLock } from './intentLock.js';
 import { validateExpandPaths, validateInitialLockPaths } from './scopePolicy.js';
-import { assertGitWorkspace, normalizeRelPaths, resolveWorkspaceRoot } from './workspace.js';
+import { appendSessionAuditEvent, loadSessionAudit, pathTier, prepareLockSessionAudit, recordSessionWriteMcp, startSessionAudit, } from './sessionAudit.js';
+import { assertGitWorkspace, gitIsTrackedPath, gitTrackedFileCount, normalizeRelPaths, resolveWorkspaceRoot } from './workspace.js';
 assertMcpIntegrityOrExit(process.argv[1] ?? '');
 const server = new McpServer({
     name: 'horsewhip',
-    version: '2.0.0',
+    version: '3.1.0',
 });
 function workspaceOrThrow() {
     const root = resolveWorkspaceRoot();
@@ -21,6 +25,261 @@ function textResult(data) {
         content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
     };
 }
+server.registerTool('horsewhip_lock_intent', {
+    description: 'Declare task intent + touch globs; system resolves files and optional strict/warn tiers. Prefer over lock_paths.',
+    inputSchema: {
+        task: z.string().min(1),
+        touch: z.array(z.string()).min(1),
+        core: z.array(z.string()).optional(),
+        edge: z.array(z.string()).optional(),
+        auto: z.boolean().optional(),
+        preview: z.boolean().optional(),
+        userText: z.string().optional(),
+    },
+}, async ({ task, touch, core, edge, auto, preview, userText }) => {
+    const root = workspaceOrThrow();
+    const verdict = validateIntentLock(root, { task, touch, core, edge, auto, preview });
+    if (!verdict.ok) {
+        throw new Error(JSON.stringify(verdict));
+    }
+    const { partition } = verdict;
+    if (preview) {
+        await startSessionAudit(root, {
+            task,
+            userText: userText ?? task,
+            mode: auto ? 'auto' : 'manual',
+        });
+        return textResult({
+            ok: true,
+            preview: true,
+            locked: false,
+            workspaceRoot: root,
+            task,
+            touch,
+            strict: partition.strict,
+            warn: partition.warn,
+            resolved: partition.resolved,
+            summary: partition.summary,
+            confirmHint: '向用户展示分区表；用户认可后再次调用 lock_intent（preview=false）',
+        });
+    }
+    const existing = await readAllowlistRecord(root);
+    if (existing?.locked && existing.task && existing.task !== task) {
+        await clearAllowlistRecord(root);
+    }
+    const record = await persistIntentAllowlist(root, {
+        task,
+        touch,
+        strict: partition.strict,
+        warn: partition.warn,
+        autoMode: auto,
+    }, true);
+    await prepareLockSessionAudit(root, {
+        task,
+        userText: userText ?? task,
+        mode: auto ? 'auto' : 'manual',
+    });
+    await appendSessionAuditEvent(root, {
+        type: 'intent_lock',
+        paths: partition.resolved,
+        reason: partition.summary,
+    });
+    for (const f of partition.warn) {
+        await appendSessionAuditEvent(root, {
+            type: 'auto_allow',
+            file: f,
+            reason: '边缘文件：AI 自动纳入 warn 区',
+        });
+    }
+    await writeMcpSignal(root, { type: 'lock', playWhip: false });
+    await writeBoundarySyncFromAllowlist(root, 'lock', { clearEditBlocked: true });
+    return textResult({
+        ok: true,
+        preview: false,
+        locked: true,
+        workspaceRoot: root,
+        allowed: record.allowed,
+        strict: partition.strict,
+        warn: partition.warn,
+        resolved: partition.resolved,
+        summary: partition.summary,
+        autoMode: Boolean(auto),
+    });
+});
+server.registerTool('horsewhip_lock_decouple', {
+    description: '解耦架构：默认全锁。全部 git 已跟踪文件只读；仅允许新建未跟踪文件；改老文件需 horsewhip_expand_boundary 解锁。',
+    inputSchema: {
+        task: z.string().optional(),
+        userText: z.string().optional(),
+    },
+}, async ({ task, userText }) => {
+    const root = workspaceOrThrow();
+    const trackedCount = await gitTrackedFileCount(root);
+    const record = await persistDecoupleLock(root, { task });
+    const label = task ?? '解耦架构：默认全锁';
+    await startSessionAudit(root, {
+        task: label,
+        userText: userText ?? task ?? '解耦架构：全部老代码只读，仅允许新建文件',
+        mode: 'manual',
+    });
+    await appendSessionAuditEvent(root, {
+        type: 'intent_lock',
+        paths: [],
+        reason: `解耦架构：${trackedCount} 个已跟踪文件只读；allowed 仅记录 unlock 的老文件`,
+    });
+    await writeMcpSignal(root, { type: 'lock', playWhip: false });
+    await writeBoundarySyncFromAllowlist(root, 'lock', { clearEditBlocked: true });
+    return textResult({
+        ok: true,
+        lockMode: 'full',
+        locked: true,
+        workspaceRoot: root,
+        trackedFiles: trackedCount,
+        unlocked: record.allowed,
+        summary: '全部已跟踪文件只读；新建文件自由；改老文件 → expand_boundary',
+        next: ['horsewhip_whip_ceremony phase=lock', '新建文件实现功能', 'horsewhip_record_write 记录写入'],
+    });
+});
+server.registerTool('horsewhip_lock_append_only', {
+    description: '追加模式：默认全锁所有 git 已跟踪文件（只读），AI 可自由新建文件；改老文件需 unlock_file 逐个解锁。',
+    inputSchema: {
+        task: z.string().min(1).optional(),
+        auto: z.boolean().optional(),
+        userText: z.string().optional(),
+    },
+}, async ({ task, auto, userText }) => {
+    const root = workspaceOrThrow();
+    const { execSync } = await import('node:child_process');
+    const gitFiles = execSync('git ls-files', { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+        .trim()
+        .split('\n')
+        .filter(Boolean);
+    const label = task ?? '追加模式：默认全锁';
+    const record = await persistAppendOnlyAllowlist(root, {
+        task: label,
+        gitFiles,
+        autoMode: auto,
+    });
+    await startSessionAudit(root, {
+        task: label,
+        userText: userText ?? task ?? '追加模式：已有代码只读，新文件自由',
+        mode: auto ? 'auto' : 'manual',
+    });
+    await appendSessionAuditEvent(root, {
+        type: 'mode_switch',
+        reason: `追加模式：${gitFiles.length} 个已跟踪文件只读；新建自由；改老文件需解锁`,
+        paths: gitFiles,
+    });
+    await appendSessionAuditEvent(root, {
+        type: 'intent_lock',
+        reason: `追加模式启用，${gitFiles.length} 个已跟踪文件`,
+    });
+    await writeMcpSignal(root, { type: 'lock', playWhip: false });
+    await writeBoundarySyncFromAllowlist(root, 'lock', { clearEditBlocked: true });
+    return textResult({
+        ok: true,
+        locked: true,
+        workspaceRoot: root,
+        mode: 'append-only',
+        gitTrackedCount: gitFiles.length,
+        unlocked: record.allowed,
+        summary: `${gitFiles.length} 个已跟踪文件只读；新建文件自由；改老文件 → unlock_file`,
+        next: ['horsewhip_whip_ceremony phase=lock', '新建文件实现功能', 'horsewhip_unlock_file 解锁需改的老文件'],
+    });
+});
+server.registerTool('horsewhip_unlock_file', {
+    description: '在追加模式下解锁一个已有文件，使其可被编辑。调用后该文件加入 allowed 清单。',
+    inputSchema: {
+        path: z.string().min(1),
+        reason: z.string().optional(),
+    },
+}, async ({ path: filePath, reason }) => {
+    const root = workspaceOrThrow();
+    const rec = await readAllowlistRecord(root);
+    if (!rec?.locked) {
+        throw new Error('Boundary is not locked. Call horsewhip_lock_append_only first.');
+    }
+    if (rec.mode !== 'append-only' && rec.lockMode !== 'full') {
+        throw new Error('This tool requires append-only or full lock mode. Use horsewhip_lock_append_only or horsewhip_lock_decouple first.');
+    }
+    const rel = normalizeRelPaths(root, [filePath])[0];
+    if (!rel)
+        throw new Error('Invalid path');
+    const isTracked = await gitIsTrackedPath(root, rel);
+    if (!isTracked) {
+        throw new Error(`File "${rel}" is not tracked by git. New files are already writable in append-only mode.`);
+    }
+    if ((rec.allowed ?? []).some((a) => {
+        const p = a.replace(/\\/g, '/').replace(/^\.\/+/, '');
+        return p === rel;
+    })) {
+        return textResult({ ok: true, workspaceRoot: root, file: rel, note: 'Already unlocked', allowed: rec.allowed });
+    }
+    const merged = [...(rec.allowed ?? []), rel].sort((a, b) => a.localeCompare(b));
+    const payload = {
+        ...rec,
+        version: 4,
+        updatedAt: new Date().toISOString(),
+        allowed: merged,
+        locked: true,
+    };
+    const file = allowlistFilePath(root);
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    await appendSessionAuditEvent(root, {
+        type: 'file_unlocked',
+        file: rel,
+        user: '用户确认解锁',
+        reason: reason ?? 'unlock_file',
+    });
+    await writeMcpSignal(root, { type: 'expand', playWhip: false, addedPaths: [rel] });
+    await writeBoundarySyncFromAllowlist(root, 'unlock_file', { clearEditBlocked: true });
+    return textResult({ ok: true, workspaceRoot: root, file: rel, unlocked: true, allowed: merged });
+});
+server.registerTool('horsewhip_lock_file', {
+    description: '在追加模式下重新锁定一个已解锁的文件，使其恢复只读。',
+    inputSchema: {
+        path: z.string().min(1),
+        reason: z.string().optional(),
+    },
+}, async ({ path: filePath, reason }) => {
+    const root = workspaceOrThrow();
+    const rec = await readAllowlistRecord(root);
+    if (!rec?.locked) {
+        throw new Error('Boundary is not locked.');
+    }
+    if (rec.mode !== 'append-only' && rec.lockMode !== 'full') {
+        throw new Error('This tool requires append-only or full lock mode.');
+    }
+    const rel = normalizeRelPaths(root, [filePath])[0];
+    if (!rel)
+        throw new Error('Invalid path');
+    const idx = (rec.allowed ?? []).findIndex((a) => {
+        const p = a.replace(/\\/g, '/').replace(/^\.\/+/, '');
+        return p === rel;
+    });
+    if (idx === -1) {
+        return textResult({ ok: true, workspaceRoot: root, file: rel, note: 'Already locked', allowed: rec.allowed });
+    }
+    const next = [...(rec.allowed ?? [])];
+    next.splice(idx, 1);
+    const payload = {
+        ...rec,
+        version: 4,
+        updatedAt: new Date().toISOString(),
+        allowed: next,
+        locked: true,
+    };
+    const file = allowlistFilePath(root);
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    await appendSessionAuditEvent(root, {
+        type: 'file_locked',
+        file: rel,
+        user: '用户确认锁定',
+        reason: reason ?? 'lock_file',
+    });
+    await writeBoundarySyncFromAllowlist(root, 'lock_file', { clearEditBlocked: true });
+    return textResult({ ok: true, workspaceRoot: root, file: rel, locked: true, allowed: next });
+});
 server.registerTool('horsewhip_lock_paths', {
     description: 'Lock allowed file paths for the current task (minimum scope only: specific files or deep subdirs, not src/). Writes allowlist.json.',
     inputSchema: {
@@ -41,6 +300,7 @@ server.registerTool('horsewhip_lock_paths', {
     }
     const record = await persistAllowlist(root, scope.paths, true);
     await writeMcpSignal(root, { type: 'lock', playWhip: false });
+    await writeBoundarySyncFromAllowlist(root, 'lock', { clearEditBlocked: true });
     return textResult({
         ok: true,
         workspaceRoot: root,
@@ -56,6 +316,7 @@ server.registerTool('horsewhip_unlock', {
     const root = workspaceOrThrow();
     await persistAllowlist(root, [], false);
     await writeMcpSignal(root, { type: 'unlock', playWhip: false });
+    await writeBoundarySyncFromAllowlist(root, 'unlock', { clearEditBlocked: true });
     return textResult({ ok: true, workspaceRoot: root, locked: false, allowed: [] });
 });
 server.registerTool('horsewhip_get_boundary', {
@@ -65,28 +326,42 @@ server.registerTool('horsewhip_get_boundary', {
     const root = workspaceOrThrow();
     const record = await readAllowlistRecord(root);
     const editBlocked = await readEditBlocked(root);
+    const sessionAudit = await loadSessionAudit(root);
+    const full = record?.lockMode === 'full' || record?.mode === 'append-only';
+    const locked = Boolean(record?.locked) && (full || (record?.allowed?.length ?? 0) > 0);
     return textResult({
         workspaceRoot: root,
         allowed: record?.allowed ?? [],
-        locked: Boolean(record?.locked) && (record?.allowed?.length ?? 0) > 0,
+        locked,
+        lockMode: record?.lockMode ?? 'pasture',
+        mode: record?.mode ?? (record?.lockMode === 'full' ? 'append-only' : 'pasture'),
+        gitTrackedCount: record?.gitTrackedCount ?? null,
         guardActive: record?.guardActive !== false,
         updatedAt: record?.updatedAt ?? null,
+        task: record?.task ?? null,
+        touch: record?.touch ?? null,
+        tiers: record?.tiers ?? null,
+        autoMode: record?.autoMode ?? false,
+        sessionAudit,
         editBlocked,
     });
 });
 server.registerTool('horsewhip_expand_boundary', {
-    description: 'Merge additional paths into the locked allowlist (user must have agreed).',
+    description: 'Merge paths into locked allowlist after user agrees. Supports globs; inline=true for one-round expand.',
     inputSchema: {
         paths: z.array(z.string()).min(1),
+        inline: z.boolean().optional(),
+        grantedBy: z.enum(['user', 'ai']).optional(),
     },
-}, async ({ paths }) => {
+}, async ({ paths, inline, grantedBy }) => {
     const root = workspaceOrThrow();
     const rec = await readAllowlistRecord(root);
     if (!rec?.locked) {
-        throw new Error('Boundary is not locked. Call horsewhip_lock_paths first.');
+        throw new Error('Boundary is not locked. Call horsewhip_lock_intent or horsewhip_lock_paths first.');
     }
     const rel = normalizeRelPaths(root, paths);
-    const scope = validateExpandPaths(rel);
+    const resolved = resolveExpandPaths(root, rel);
+    const scope = validateExpandPaths(resolved.length ? resolved : rel);
     if (!scope.ok) {
         throw new Error(JSON.stringify({
             code: scope.code,
@@ -97,33 +372,116 @@ server.registerTool('horsewhip_expand_boundary', {
     }
     const merged = [...new Set([...(rec.allowed ?? []), ...scope.paths])].sort((a, b) => a.localeCompare(b));
     const before = [...(rec.allowed ?? [])];
-    const record = await persistAllowlist(root, merged, true, rec.guardActive !== false);
+    const record = (await mergeIntentAllowlist(root, scope.paths)) ??
+        (await persistAllowlist(root, merged, true, rec.guardActive !== false));
+    for (const p of scope.paths) {
+        await appendSessionAuditEvent(root, {
+            type: 'user_expand',
+            file: p,
+            user: grantedBy === 'ai' ? 'AI 批准' : '同意扩展',
+            reason: inline ? '内联回合扩展' : 'expand_boundary',
+        });
+    }
     await writeMcpSignal(root, {
-        type: 'expand',
+        type: inline ? 'inline_expand' : 'expand',
         playWhip: false,
         addedPaths: scope.paths,
         previousAllowed: before,
+        inlinePath: inline ? scope.paths[0] : undefined,
+        retryWrite: Boolean(inline),
+    });
+    await writeBoundarySyncFromAllowlist(root, inline ? 'inline_expand' : 'expand', {
+        clearEditBlocked: true,
+        retryWrite: Boolean(inline),
+        blockedPath: inline ? scope.paths[0] : undefined,
     });
     return textResult({
         ok: true,
         workspaceRoot: root,
         allowed: record.allowed,
         locked: true,
+        added: scope.paths,
+        inline: Boolean(inline),
+        retryPaths: inline ? scope.paths : [],
     });
 });
 server.registerTool('horsewhip_suggest_scope', {
-    description: 'Suggest candidate paths for a task (Phase 4B stub — returns workspace-relative hints only).',
+    description: 'Preview intent lock: resolve touch globs to files + strict/warn partition (no write).',
     inputSchema: {
         task: z.string(),
+        touch: z.array(z.string()).optional(),
+        core: z.array(z.string()).optional(),
+        edge: z.array(z.string()).optional(),
     },
-}, async ({ task }) => {
+}, async ({ task, touch, core, edge }) => {
     const root = workspaceOrThrow();
+    if (!touch?.length) {
+        return textResult({
+            workspaceRoot: root,
+            task,
+            note: 'Provide touch globs; call horsewhip_lock_intent with preview:true for full partition.',
+            candidates: [],
+        });
+    }
+    const verdict = validateIntentLock(root, {
+        task,
+        touch,
+        core,
+        edge,
+        preview: true,
+    });
+    if (!verdict.ok) {
+        return textResult({ workspaceRoot: root, task, error: verdict });
+    }
     return textResult({
         workspaceRoot: root,
         task,
-        candidates: [],
-        note: 'suggest_scope v1 not implemented — infer paths from the task and call horsewhip_lock_paths.',
+        preview: true,
+        strict: verdict.partition.strict,
+        warn: verdict.partition.warn,
+        resolved: verdict.partition.resolved,
+        summary: verdict.partition.summary,
     });
+});
+server.registerTool('horsewhip_record_write', {
+    description: 'Record an in-pasture file write in session-audit (after editing allowlisted files). Use when the VS Code extension is offline or Agent writes directly to disk.',
+    inputSchema: {
+        path: z.string().min(1),
+    },
+}, async ({ path: filePath }) => {
+    const root = workspaceOrThrow();
+    const rec = await readAllowlistRecord(root);
+    if (!rec?.locked) {
+        throw new Error('Boundary is not locked. Call horsewhip_lock_append_only, horsewhip_lock_decouple, or horsewhip_lock_intent first.');
+    }
+    const full = rec.lockMode === 'full' || rec.mode === 'append-only';
+    if (!full && !(rec.allowed?.length ?? 0)) {
+        throw new Error('Boundary is not locked. Lock before recording writes.');
+    }
+    const rel = normalizeRelPaths(root, [filePath])[0];
+    if (!rel)
+        throw new Error('Invalid path');
+    const pathAllowed = (rec.allowed ?? []).some((a) => {
+        const p = a.replace(/\\/g, '/').replace(/^\.\/+/, '');
+        if (p.endsWith('/'))
+            return rel === p.slice(0, -1) || rel.startsWith(p);
+        return rel === p;
+    });
+    let permitted = pathAllowed;
+    if (full && !permitted) {
+        permitted = !(await gitIsTrackedPath(root, rel));
+    }
+    if (!permitted) {
+        throw new Error(JSON.stringify({
+            code: full ? 'full_lock_tracked' : 'outside_pasture',
+            file: rel,
+            allowed: rec.allowed,
+            hint: full ? (rec.mode === 'append-only' ? '新建文件 OK；改老文件需 unlock_file' : '新建文件 OK；改老文件需 expand_boundary') : undefined,
+        }));
+    }
+    const tier = pathTier(rel, rec.tiers);
+    const id = await recordSessionWriteMcp(root, rel, tier);
+    return textResult({ ok: true, workspaceRoot: root, file: rel, tier, lockMode: rec.lockMode ?? 'pasture', auditEventId: id });
 });
 server.registerTool('horsewhip_whip_ceremony', {
     description: 'Play whip sound + UI feedback in the Horsewhip extension (phase: lock after boundary set, or expand).',
@@ -135,6 +493,45 @@ server.registerTool('horsewhip_whip_ceremony', {
     await writeMcpSignal(root, { type: 'whip_ceremony', phase, playWhip: true });
     return textResult({ ok: true, workspaceRoot: root, phase, playWhip: true });
 });
+server.registerTool('horsewhip_auto_commit', {
+    description: 'Auto-commit only boundary-allowed changes. Requires explicit /horsewhip-lock-auto session. Never uses --no-verify.',
+    inputSchema: {
+        message: z.string().min(1),
+    },
+}, async ({ message }) => {
+    const root = workspaceOrThrow();
+    const result = await horsewhipAutoCommit(root, message);
+    await appendSessionAuditEvent(root, {
+        type: 'write',
+        reason: `auto_commit ${result.commit}`,
+        paths: result.staged,
+    });
+    return textResult(result);
+});
+server.registerTool('horsewhip_finish_auto', {
+    description: 'task_complete + auto_commit in one call. For /horsewhip-lock-auto only. Pre-commit hook must pass.',
+    inputSchema: {
+        summary: z.string().optional(),
+        message: z.string().min(1),
+    },
+}, async ({ summary, message }) => {
+    const root = workspaceOrThrow();
+    await releaseAgentSession(root);
+    const commit = await horsewhipAutoCommit(root, message);
+    await writeMcpSignal(root, {
+        type: 'task_complete',
+        playWhip: true,
+        summary: summary ?? message,
+    });
+    await writeBoundarySyncFromAllowlist(root, 'task_complete');
+    return textResult({
+        ok: true,
+        workspaceRoot: root,
+        summary: summary ?? null,
+        commit: commit.commit,
+        staged: commit.staged,
+    });
+});
 server.registerTool('horsewhip_task_complete', {
     description: 'Mark task complete — extension plays closing whip + toast.',
     inputSchema: {
@@ -142,11 +539,13 @@ server.registerTool('horsewhip_task_complete', {
     },
 }, async ({ summary }) => {
     const root = workspaceOrThrow();
+    await releaseAgentSession(root);
     await writeMcpSignal(root, {
         type: 'task_complete',
         playWhip: true,
         summary,
     });
+    await writeBoundarySyncFromAllowlist(root, 'task_complete');
     return textResult({ ok: true, workspaceRoot: root, summary: summary ?? null });
 });
 async function main() {

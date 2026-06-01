@@ -58,11 +58,16 @@ function readAllowlistRecord() {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     const allowed = Array.isArray(data.allowed) ? data.allowed : [];
     const guardActive = Boolean(data.guardActive);
-    const locked = Boolean(data.locked) && allowed.length > 0;
+    const lockMode = data.lockMode === 'full' ? 'full' : 'pasture';
+    const mode = data.mode === 'append-only' ? 'append-only' : 'pasture';
+    const fullLike = lockMode === 'full' || mode === 'append-only';
+    const locked = Boolean(data.locked) && (fullLike || allowed.length > 0);
     return {
       guardActive,
       armed: guardActive && locked,
       allowed,
+      lockMode,
+      mode,
       targets: Array.isArray(data.targets) ? data.targets : [],
     };
   } catch {
@@ -101,6 +106,26 @@ function evaluateBranchLock(targets) {
     return null;
   }
   return `当前在 ⎇ ${currentRaw}，瞄准为 ⎇ ${expected}。请先 git switch ${expected}。`;
+}
+
+function gitIsTracked(rel) {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', rel], { cwd: ROOT });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function computeOverreach(rec, actual) {
+  if (rec.lockMode === 'full' || rec.mode === 'append-only') {
+    return actual.filter((f) => {
+      if (pathIsUnderAllowlist(f, rec.allowed)) return false;
+      if (!gitIsTracked(f)) return false;
+      return true;
+    });
+  }
+  return actual.filter((f) => !pathIsUnderAllowlist(f, rec.allowed));
 }
 
 function gitLines(args) {
@@ -180,15 +205,20 @@ function main() {
     console.error('');
     process.exit(1);
   }
-  const allowed = rec.allowed; // armed && non-empty
+  const allowed = rec.allowed;
   const actual = changedFiles();
-  const overreach = actual.filter((f) => !pathIsUnderAllowlist(f, allowed));
+  const overreach = computeOverreach(rec, actual);
   if (!overreach.length) {
     clearCommitBlockedMarker();
     process.exit(0);
   }
   writeCommitBlockedMarker(allowed, overreach);
-  const allowText = allowed.join(', ');
+  const allowText =
+    rec.lockMode === 'full' || rec.mode === 'append-only'
+      ? allowed.length
+        ? `已解锁老文件：${allowed.join(', ')}`
+        : '解耦架构：全部已跟踪文件只读（仅允许新建）'
+      : allowed.join(', ');
   const overText = overreach.join(', ');
   console.error('');
   console.error('【horsewhip · commit 已拦截】');

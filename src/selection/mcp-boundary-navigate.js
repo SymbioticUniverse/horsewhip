@@ -106,6 +106,7 @@ function finishMcpBoundaryNavigate(paths) {
 
   visible.sort((a, b) => a.laneIndex - b.laneIndex);
   focusBoundaryPathView(visible[0].path, { allowScroll: false });
+  hw.syncMcpLockVisuals?.();
 }
 
 function navigateMcpBoundaryPaths(paths) {

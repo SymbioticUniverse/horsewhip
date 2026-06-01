@@ -192,26 +192,88 @@ function mcpPanelReadOnlyToast() {
   hw.showCopyToast?.('Agent 圈定中 · 泳道只读，请等 Agent 完成');
 }
 
+/** Map one MCP allowlist path to the graph node that should show lock rings (focus column). */
+function resolveLockNodeForBoundaryPath(rawPath) {
+  if (!hw.state.parsed || !rawPath) return null;
+  const path = hw.normalizeBoundaryNavPath?.(rawPath) ?? String(rawPath).replace(/\\/g, '/');
+
+  if (hw.isFolderBoundaryPath(path)) {
+    const stub = hw.buildFolderSelectionNode(path);
+    if (stub) return stub;
+    return (
+      Object.values(hw.state.nodeIndex || {}).find(
+        (n) => n.isFolderAggregate && (n.lanePath === path || n.lane?.path === path),
+      ) ?? null
+    );
+  }
+
+  const filePath = path;
+  const parsed = hw.state.parsed;
+  const columnV = hw.latestVersionColumnForFile(parsed, filePath);
+  const lane = hw.state.catalog?.lanes?.find((l) => l.type === 'file' && l.path === filePath) ?? null;
+
+  if (!lane) {
+    const matches = Object.values(hw.state.nodeIndex || {}).filter((n) => {
+      const primary = n.filePath || n.files?.[0];
+      return primary === filePath || n.files?.includes?.(filePath);
+    });
+    if (!matches.length) return null;
+    matches.sort(
+      (a, b) => (b.displayColumn ?? b.graphX ?? 0) - (a.displayColumn ?? a.graphX ?? 0),
+    );
+    return matches[0];
+  }
+
+  const commit = parsed.commits.find(
+    (c) => hw.columnsMatch(c.displayColumn ?? c.graphX, columnV)
+      && c.files.some((f) => hw.fileMatchesLane(f, lane)),
+  );
+  if (!commit) return null;
+
+  const nodeId = `${commit.hash}:${lane.path}`;
+  return (
+    hw.state.nodeIndex[nodeId] ?? {
+      id: nodeId,
+      hash: commit.hash,
+      displayColumn: commit.displayColumn ?? commit.graphX,
+      graphX: commit.displayColumn ?? commit.graphX,
+      lanePath: lane.path,
+      laneIndex: lane.laneIndex,
+      lane,
+      filePath,
+      files: commit.files.filter((f) => hw.fileMatchesLane(f, lane)),
+    }
+  );
+}
+
 function tryMapMcpPathsToNodes(paths) {
   if (!hw.state.parsed || !paths?.length) return;
   hw.refreshNodeIndex?.();
-  const want = new Set(paths.filter((p) => p && !hw.isFolderBoundaryPath(p)));
-  if (!want.size) return;
-  const nodes = Object.values(hw.state.nodeIndex || {});
-  want.forEach((filePath) => {
-    const node = nodes.find((n) => {
-      if (!n?.id || hw.state.lockedNodeIds.has(n.id)) return false;
-      const primary = n.filePath || n.files?.[0];
-      if (primary === filePath) return true;
-      return Array.isArray(n.files) && n.files.includes(filePath);
-    });
-    if (node?.id) hw.state.lockedNodeIds.add(node.id);
-  });
+
+  const lockedIds = new Set();
+  for (const raw of paths) {
+    const node = hw.resolveLockNodeForBoundaryPath(raw);
+    if (!node?.id) continue;
+    if (!hw.state.nodeIndex[node.id]) hw.state.nodeIndex[node.id] = node;
+    lockedIds.add(node.id);
+  }
+
+  hw.state.lockedNodeIds.clear();
+  lockedIds.forEach((id) => hw.state.lockedNodeIds.add(id));
+
   if (hw.state.lockedNodeIds.size) {
     hw.state.lockTargets = hw.lockTargetsFromNodes(
       [...hw.state.lockedNodeIds].map((id) => hw.state.nodeIndex[id]).filter(Boolean),
     );
   }
+}
+
+function syncMcpLockVisuals() {
+  if (!hw.state.mcpBoundaryLocked) return;
+  const list = hw.getBoundaryFilesList();
+  if (!list.length) return;
+  hw.tryMapMcpPathsToNodes(list);
+  hw.updateSelectionVisuals();
 }
 
 function refreshMcpBoundaryAfterParse() {
@@ -227,11 +289,27 @@ function refreshMcpBoundaryAfterParse() {
 
 function applyBoundaryFromHost(files, locked, options = {}) {
   const list = Array.isArray(files) ? files.filter(Boolean) : [];
-  if (options.ceremonyOnly) {
+  if (options.ceremonyOnly && !options.releaseAgentReadonly) {
     if (options.playWhip) hw.playWhipCrackSound();
     if (options.toast) hw.showCopyToast?.(options.toast);
     return;
   }
+
+  if (options.releaseAgentReadonly && locked && list.length) {
+    hw.state.selectedNodeIds.clear();
+    hw.state.boundaryFiles.clear();
+    list.forEach((p) => hw.state.boundaryFiles.add(p));
+    hw.tryMapMcpPathsToNodes(list);
+    hw.state.mcpBoundaryLocked = false;
+    document.body.classList.remove('hw-mcp-panel-readonly');
+    hw.syncBoundaryBar();
+    hw.syncGuardArmButton?.();
+    hw.updateSelectionVisuals();
+    if (options.playWhip) hw.playWhipCrackSound();
+    if (options.toast) hw.showCopyToast?.(options.toast);
+    return;
+  }
+
   hw.state.selectedNodeIds.clear();
   if (!locked || !list.length) {
     hw.state.mcpBoundaryLocked = false;
@@ -240,20 +318,23 @@ function applyBoundaryFromHost(files, locked, options = {}) {
     hw.state.boundaryFiles.clear();
     document.body.classList.remove('hw-mcp-panel-readonly');
     hw.syncBoundaryBar();
+    hw.syncGuardArmButton?.();
     hw.updateSelectionVisuals();
     if (options.playWhip) hw.playWhipCrackSound();
     return;
   }
-  hw.state.mcpBoundaryLocked = true;
   hw.state.lockedNodeIds.clear();
   hw.state.lockTargets = [];
   hw.state.boundaryFiles.clear();
   list.forEach((p) => hw.state.boundaryFiles.add(p));
   hw.tryMapMcpPathsToNodes(list);
-  document.body.classList.toggle('hw-mcp-panel-readonly', true);
+  const panelReadOnly = options.panelReadOnly !== false;
+  hw.state.mcpBoundaryLocked = panelReadOnly;
+  document.body.classList.toggle('hw-mcp-panel-readonly', panelReadOnly);
   hw.syncBoundaryBar();
+  hw.syncGuardArmButton?.();
   hw.updateSelectionVisuals();
-  hw.navigateMcpBoundaryPaths?.(list);
+  if (panelReadOnly) hw.navigateMcpBoundaryPaths?.(list);
   if (options.playWhip) hw.playWhipCrackSound();
   if (options.toast) hw.showCopyToast?.(options.toast);
 }
@@ -271,10 +352,6 @@ function pushBoundaryLockToPlugin() {
 
 function pushBoundaryUnlockToPlugin() {
   if (!hw.isPluginHost() || !window.HorsewhipPluginBridge?.setBoundaryAllowlist) return;
-  if (isMcpPanelReadOnly()) {
-    mcpPanelReadOnlyToast();
-    return;
-  }
   window.HorsewhipPluginBridge.setBoundaryAllowlist([], false, []);
 }
 
@@ -344,10 +421,10 @@ function syncBoundaryBar() {
         : '挥鞭圈定（仅此范围可改）';
   }
   if (hw.els.btnBoundaryClear) {
-    hw.els.btnBoundaryClear.disabled = mcpLocked;
+    hw.els.btnBoundaryClear.disabled = false;
     hw.els.btnBoundaryClear.textContent = locked ? '解锁' : '清空';
     hw.els.btnBoundaryClear.title = mcpLocked
-      ? 'Agent 圈定中不可解锁'
+      ? '强制解锁，接管边界（Agent 仍可能未 task_complete）'
       : locked
         ? '解除圈定，恢复自由改码'
         : '清空点选';
@@ -413,7 +490,9 @@ function clearSelectionPreview() {
 }
 
 function clearNodeSelection() {
-  if (isMcpPanelReadOnly()) {
+  const mcpReadOnly = isMcpPanelReadOnly();
+  const locked = hw.isBoundaryLocked();
+  if (mcpReadOnly && !locked) {
     mcpPanelReadOnlyToast();
     return;
   }
@@ -429,8 +508,10 @@ function clearNodeSelection() {
   hw.state.boundaryFiles.clear();
   hw.state.lastSelectedNodeId = null;
   hw.state.pulseNodeId = null;
+  document.body.classList.remove('hw-mcp-panel-readonly');
   hw.pushBoundaryUnlockToPlugin();
   hw.syncBoundaryBar();
+  hw.syncGuardArmButton?.();
   hw.updateSelectionVisuals();
   hw.syncNodeRippleVisuals();
 }
@@ -713,6 +794,10 @@ function syncNodeLockRings() {
 }
 
 function updateSelectionVisuals() {
+  if (hw.state.mcpBoundaryLocked) {
+    const list = hw.getBoundaryFilesList();
+    if (list.length) hw.tryMapMcpPathsToNodes(list);
+  }
   const bundle = hw.state.selectedLink;
   d3.selectAll('.node-selection-ring').remove();
   d3.selectAll('.node-group').classed('node-group--selected', function () {
@@ -764,7 +849,9 @@ Object.assign(hw, {
   lockTargetsFromNodes,
   pathsFromNodeIds,
   rebuildBoundaryFromNodes,
+  resolveLockNodeForBoundaryPath,
   tryMapMcpPathsToNodes,
+  syncMcpLockVisuals,
   refreshMcpBoundaryAfterParse,
   applyBoundaryFromHost,
   isBoundaryLocked,

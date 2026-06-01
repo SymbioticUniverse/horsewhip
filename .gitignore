@@ -48,8 +48,10 @@ tmp/
 script.js.monolith.bak
 
 # Internal planning & early drafts (local only — not product docs)
-plan.md
-ui-plan.md
+# Any filename containing "plan" (e.g. plan.md, ui-plan.md, docs/chitu-plan.md)
+*plan*
+**/*plan*
 work-log.md
 DESIGN.md
 docs/acceptance-checklist.md
+docs/private/

@@ -4,13 +4,40 @@ import { boundaryNotesHintForPrompt } from './boundaryNotes';
 
 export const ROOT_BUCKET = '__root__';
 
+export type LockMode = 'pasture' | 'full';
+
 export type BoundaryGuardResult = {
   hasBoundary: boolean;
   allowed: string[];
   actual: string[];
   overreach: string[];
   ok: boolean;
+  lockMode?: LockMode;
 };
+
+export type BoundaryGuardRecord = {
+  allowed?: string[];
+  locked?: boolean;
+  lockMode?: LockMode;
+};
+
+export function isDecoupleFullLock(rec: BoundaryGuardRecord | null | undefined): boolean {
+  return Boolean(rec?.locked) && rec?.lockMode === 'full';
+}
+
+export function isAppendOnlyLock(rec: BoundaryGuardRecord | null | undefined): boolean {
+  return Boolean(rec?.locked) && (rec as { mode?: string })?.mode === 'append-only';
+}
+
+export function isFullWorkspaceLock(rec: BoundaryGuardRecord | null | undefined): boolean {
+  return isDecoupleFullLock(rec) || isAppendOnlyLock(rec);
+}
+
+export function isAllowlistArmed(rec: BoundaryGuardRecord | null | undefined): boolean {
+  if (!rec?.locked) return false;
+  if (isDecoupleFullLock(rec)) return true;
+  return (rec.allowed?.length ?? 0) > 0;
+}
 
 export function normalizeRelPath(raw: string): string {
   return String(raw || '').replace(/\\/g, '/').replace(/^\.\/+/, '').trim();
@@ -69,6 +96,38 @@ export function computeBoundaryGuard(allowlist: string[], actual: string[]): Bou
     actual: changed,
     overreach,
     ok: !hasBoundary || overreach.length === 0,
+    lockMode: 'pasture',
+  };
+}
+
+/** 解耦架构 full lock: tracked files read-only; untracked (new) files OK; `allowed` = unlocked exceptions. */
+export async function computeBoundaryGuardForRecord(
+  rec: BoundaryGuardRecord | null,
+  actual: string[],
+  isTracked: (rel: string) => Promise<boolean>,
+): Promise<BoundaryGuardResult> {
+  if (!rec || !isFullWorkspaceLock(rec)) {
+    return computeBoundaryGuard(rec?.allowed ?? [], actual);
+  }
+  const exceptions = [...new Set((rec.allowed ?? []).map(normalizeRelPath).filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b),
+  );
+  const changed = [...new Set(actual.map(normalizeRelPath).filter(Boolean))]
+    .filter((f) => !isGuardIgnoredPath(f))
+    .sort((a, b) => a.localeCompare(b));
+  const overreach: string[] = [];
+  for (const f of changed) {
+    if (pathIsUnderAllowlist(f, exceptions)) continue;
+    if (!(await isTracked(f))) continue;
+    overreach.push(f);
+  }
+  return {
+    hasBoundary: true,
+    allowed: exceptions,
+    actual: changed,
+    overreach,
+    ok: overreach.length === 0,
+    lockMode: 'full',
   };
 }
 
@@ -107,8 +166,20 @@ export function buildEditBlockedPrompt(file: string, allowed: string[]): string 
 export function buildWriteBlockedPrompt(
   file: string,
   allowed: string[],
-  reason: 'no-pasture' | 'outside-pasture',
+  reason: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked',
 ): string {
+  if (reason === 'full-lock-tracked') {
+    return `【horsewhip · 解耦架构 · 写盘被拦 · 已自动还原】
+路径：${file}
+原因：该路径已在 git 中跟踪；解耦架构默认 **全库老代码只读**。
+
+新功能请 **新建文件** 并通过 import 调用已有模块。
+若必须修改此老文件，向用户确认后调用 horsewhip_expand_boundary({ paths: ["${file}"], grantedBy: "user" }) 解锁。
+
+禁止：未经 unlock 再次写入、git commit --no-verify。
+
+${boundaryNotesHintForPrompt()}`;
+  }
   if (reason === 'no-pasture') {
     return `【horsewhip · 写盘被拦 · 已自动还原】
 路径：${file}

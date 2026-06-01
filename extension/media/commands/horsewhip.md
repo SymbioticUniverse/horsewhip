@@ -1,31 +1,39 @@
-# Horsewhip — 强制边界工作流
+# Horsewhip — mandatory boundary workflow
 
-**本命令已激活。** 你必须严格按 Horsewhip 流程执行；在圈地完成前 **禁止** Write / 编辑 / 批量改任何项目文件。
+**This command is active.** Follow the Horsewhip flow strictly; **do not** Write / edit / batch-change any project files until locking completes.
 
-## 1. 加载 Skill（必读）
+## 1. Load the Skill (required)
 
-先阅读并遵守 Skill 全文（按客户端择一）：
+Read and obey the full Skill (pick one client):
 
-- Cursor：`.cursor/skills/horsewhip/SKILL.md`
-- Claude Code：`.claude/skills/horsewhip/SKILL.md`
+- Cursor: `.cursor/skills/horsewhip/SKILL.md`
+- Claude Code: `.claude/skills/horsewhip/SKILL.md`
 
-## 2. 用户任务
+## 2. User task
 
-**命令名之后、同一消息里** 的文字即本次任务。若没有具体任务，先向用户确认要做什么，再开始圈地。
+Text **after the command name in the same message** is this session's task. If there is no concrete task, ask the user what to do before locking.
 
-## 3. 强制顺序（不可跳过、不可调换）
+## 3. Required order (Phase 4B · intent lock)
 
-1. **Scope** — 分析任务，列出 **最小** 会改动的文件（先 read/search，禁止猜 `src/`）。
-2. **`horsewhip_lock_paths`** — 只锁具体文件或 ≥2 层子目录；初次禁止 `src/`、`lib/` 等宽路径（MCP 会拒绝）。
-3. **`horsewhip_whip_ceremony`** — `{ "phase": "lock" }`
-4. **Edit** — 仅在 allowlist 内改代码
-5. **Done** — `horsewhip_task_complete` + 提醒用户自行 `git commit`（勿代提交、勿 `--no-verify`）
+1. **Intent** — `horsewhip_lock_intent` with `preview: true`: `task` + `touch` globs; optional `core` / `edge` tiers
+2. **Confirm** — show the core/edge partition table; lock only after user approval (or `auto: true`)
+3. **`horsewhip_lock_intent`** with `preview: false` → system resolves files and writes allowlist v3
+4. **`horsewhip_whip_ceremony`** — `{ "phase": "lock" }`
+5. **Edit** — change code only inside the allowlist
+6. **Done** — `horsewhip_task_complete` + remind the user to `git commit` themselves
 
-## 4. 越界与扩大
+For tiny tasks (1–3 explicit files), `horsewhip_lock_paths` is still allowed.
 
-- 写盘被拦 / `edit-blocked.json` / 圈外路径 → **立即停止**，说明当前 pasture 与所需路径，**问用户** 是否 `horsewhip_expand_boundary`
-- 未经用户同意不得 expand；不得静默改圈外文件
+## 4. Overreach · inline round
 
-## 5. 与「普通对话」的区别
+- Write blocked → read `inlineExpand.prompt` in `edit-blocked.json`
+- Confirm once with the user → `horsewhip_expand_boundary({ paths: ["…"], inline: true, grantedBy: "user" })` → **immediately rewrite** that file
+- Do not expand without user consent
 
-用户输入 `/horsewhip` 表示 **必须** 走上述 MCP 流程，不能当作普通编码请求直接改文件。
+## 5. vs. normal chat
+
+When the user types `/horsewhip`, you **must** run the MCP flow above — not a normal coding request that edits files directly.
+
+## 6. Need fully automatic commit?
+
+If the user wants lock + tidy + auto commit on finish, use **`/horsewhip-auto <task>`** and follow the `horsewhip-auto` skill `finish_auto` flow.

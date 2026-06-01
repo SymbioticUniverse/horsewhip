@@ -92,7 +92,7 @@
 
 | 链接 | 说明 |
 |------|------|
-| [主仓库](https://github.com/waitamomentC/horsewhip) | 源码与网页 Demo |
+| [主仓库](https://github.com/waitamomentC/horsewhip) | 源码与扩展 |
 | [用户指南](https://github.com/waitamomentC/horsewhip/blob/main/docs/user-guide.md) | 操作步骤 |
 | [两重鞭 / 守门](https://github.com/waitamomentC/horsewhip/blob/main/docs/boundary-guard.md) | 写盘还原、pre-commit |
 | [Issues](https://github.com/waitamomentC/horsewhip/issues) | 反馈 |

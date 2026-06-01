@@ -19,7 +19,11 @@ const HORSEWHIP_ROOT = path.resolve(__dirname, '..');
 const MCP_DIR = path.join(HORSEWHIP_ROOT, 'agent', 'mcp');
 const MCP_ENTRY = path.join(MCP_DIR, 'dist', 'index.js');
 const SKILL_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip');
+const SKILL_LOCK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip-lock');
+const SKILL_LOCK_AUTO_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip-lock-auto');
 const COMMAND_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip.md');
+const COMMAND_LOCK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip-lock.md');
+const COMMAND_LOCK_AUTO_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip-lock-auto.md');
 
 function usage() {
   console.log(`
@@ -44,6 +48,7 @@ Writes:
   .cursor/skills/…     — Cursor skills
   .claude/skills/…     — Claude Code skills
   .cursor/commands/horsewhip.md — Cursor /horsewhip slash command
+  .cursor/commands/horsewhip-lock.md — Cursor /horsewhip-lock 解耦架构
 `);
 }
 
@@ -131,12 +136,35 @@ function linkSkills(project, skillSrc, copySkill) {
   linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip'), skillSrc, copySkill);
 }
 
-function copySlashCommand(project, commandSrc) {
-  if (!fs.existsSync(commandSrc)) return;
-  const destDir = path.join(project, '.cursor', 'commands');
-  fs.mkdirSync(destDir, { recursive: true });
-  fs.copyFileSync(commandSrc, path.join(destDir, 'horsewhip.md'));
-  console.log('→ Wrote', path.join(destDir, 'horsewhip.md'));
+function linkDecoupleSkills(project, skillSrc, copySkill) {
+  linkSkillAt(path.join(project, '.cursor', 'skills', 'horsewhip-lock'), skillSrc, copySkill);
+  linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip-lock'), skillSrc, copySkill);
+}
+
+function linkAutoSkills(project, skillSrc, copySkill) {
+  linkSkillAt(path.join(project, '.cursor', 'skills', 'horsewhip-lock-auto'), skillSrc, copySkill);
+  linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip-lock-auto'), skillSrc, copySkill);
+}
+
+function copySlashCommands(project, commandSrc, commandLockSrc, commandLockAutoSrc) {
+  if (fs.existsSync(commandSrc)) {
+    const destDir = path.join(project, '.cursor', 'commands');
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.copyFileSync(commandSrc, path.join(destDir, 'horsewhip.md'));
+    console.log('→ Wrote', path.join(destDir, 'horsewhip.md'));
+  }
+  if (fs.existsSync(commandLockSrc)) {
+    const destDir = path.join(project, '.cursor', 'commands');
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.copyFileSync(commandLockSrc, path.join(destDir, 'horsewhip-lock.md'));
+    console.log('→ Wrote', path.join(destDir, 'horsewhip-lock.md'));
+  }
+  if (fs.existsSync(commandLockAutoSrc)) {
+    const destDir = path.join(project, '.cursor', 'commands');
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.copyFileSync(commandLockAutoSrc, path.join(destDir, 'horsewhip-lock-auto.md'));
+    console.log('→ Wrote', path.join(destDir, 'horsewhip-lock-auto.md'));
+  }
 }
 
 function readJsonSafe(file) {
@@ -214,12 +242,20 @@ function main() {
 
   let mcpEntry = null;
   let skillSrc = SKILL_SRC;
+  let skillLockSrc = SKILL_LOCK_SRC;
+  let skillLockAutoSrc = SKILL_LOCK_AUTO_SRC;
   let commandSrc = COMMAND_SRC;
+  let commandLockSrc = COMMAND_LOCK_SRC;
+  let commandLockAutoSrc = COMMAND_LOCK_AUTO_SRC;
 
   if (extensionRoot) {
     mcpEntry = path.join(extensionRoot, 'media', 'mcp', 'dist', 'index.js');
     skillSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip');
+    skillLockSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip-lock');
+    skillLockAutoSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip-lock-auto');
     commandSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip.md');
+    commandLockSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip-lock.md');
+    commandLockAutoSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip-lock-auto.md');
     if (!fs.existsSync(mcpEntry)) {
       console.error('Bundled MCP missing. Run: npm run build:extension');
       console.error('Expected:', mcpEntry);
@@ -245,7 +281,13 @@ function main() {
     mcpEntry = ensureMcpBuilt(repo, opts.rebuild);
   }
   linkSkills(project, skillSrc, opts.copySkill || Boolean(extensionRoot));
-  copySlashCommand(project, commandSrc);
+  if (fs.existsSync(skillLockSrc)) {
+    linkDecoupleSkills(project, skillLockSrc, opts.copySkill || Boolean(extensionRoot));
+  }
+  if (fs.existsSync(skillLockAutoSrc)) {
+    linkAutoSkills(project, skillLockAutoSrc, opts.copySkill || Boolean(extensionRoot));
+  }
+  copySlashCommands(project, commandSrc, commandLockSrc, commandLockAutoSrc);
 
   const cursorServer = horsewhipServerConfig(opts, mcpEntry, {
     workspaceEnv: '${workspaceFolder}',
@@ -284,7 +326,7 @@ Done. Next steps:
   1. Install "Horsewhip" VS Code extension
   2. MCP 设置里确认 horsewhip 已启用 → 重载窗口
   3. 打开项目: ${project}
-  4. 改代码前输入: /horsewhip <你的任务>
+  4. 改代码前输入: /horsewhip <任务> 或 /horsewhip-lock <任务>（解耦架构全锁）
 
   Claude Code:
   1. 配置在项目根 .mcp.json（不是 .claude/mcp.json）

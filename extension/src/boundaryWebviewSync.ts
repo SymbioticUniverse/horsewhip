@@ -1,11 +1,7 @@
 import * as fs from 'fs';
 import * as vscode from 'vscode';
-import {
-  getBoundaryAllowlist,
-  getEffectiveBoundaryLocked,
-  reloadBoundaryFromDisk,
-} from './boundaryAllowlist';
-import { readAllowlistRecord } from './boundaryPersist';
+import { reloadBoundaryFromDisk, setBoundaryAllowlistWorkspaceRoot } from './boundaryAllowlist';
+import { isMcpAgentPanelReadOnly, isMcpDiskLock, readAllowlistRecord } from './boundaryPersist';
 import { HorsewhipPanel } from './horsewhipPanel';
 
 export type BoundaryWebviewPayload = {
@@ -16,12 +12,47 @@ export type BoundaryWebviewPayload = {
   ceremony?: 'task_complete';
   ceremonyOnly?: boolean;
   panelReadOnly?: boolean;
+  releaseAgentReadonly?: boolean;
 };
 
 const pendingByRoot = new Map<string, BoundaryWebviewPayload>();
 
+export async function readMcpBoundaryViewState(
+  workspaceRoot: string,
+): Promise<{ files: string[]; locked: boolean; viaMcp: boolean; panelReadOnly: boolean }> {
+  setBoundaryAllowlistWorkspaceRoot(workspaceRoot);
+  await reloadBoundaryFromDisk(workspaceRoot);
+  const rec = await readAllowlistRecord(workspaceRoot);
+  const files = [...new Set((rec?.allowed ?? []).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const locked = Boolean(rec?.locked) && (rec?.lockMode === 'full' || files.length > 0);
+  const viaMcp = isMcpDiskLock(rec);
+  const panelReadOnly = viaMcp && locked && isMcpAgentPanelReadOnly(rec);
+  return { files, locked, viaMcp, panelReadOnly };
+}
+
+async function ensureHorsewhipPanelForMcpSync(workspaceRoot: string): Promise<void> {
+  if (HorsewhipPanel.get()) return;
+  const cfg = vscode.workspace.getConfiguration('horsewhip.agent');
+  if (!cfg.get<boolean>('focusPanelOnMcpLock', true)) return;
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const inWorkspace = folders.some(
+    (f) => f.uri.fsPath === workspaceRoot || workspaceRoot.startsWith(f.uri.fsPath),
+  );
+  if (!inWorkspace) return;
+  await vscode.commands.executeCommand('horsewhip.open');
+}
+
 /** Push boundary state to the timeline webview, or queue until the panel opens. */
-export function postBoundaryToWebview(workspaceRoot: string, payload: BoundaryWebviewPayload): void {
+export async function postBoundaryToWebview(
+  workspaceRoot: string,
+  payload: BoundaryWebviewPayload,
+): Promise<void> {
+  if (payload.locked && payload.files.length) {
+    await ensureHorsewhipPanelForMcpSync(workspaceRoot);
+  }
+
   const panel = HorsewhipPanel.get();
   if (panel) {
     panel.timeline.postBoundarySync(payload);
@@ -46,14 +77,10 @@ export async function syncMcpBoundaryFromDiskToWebview(
   workspaceRoot: string,
   options: Partial<BoundaryWebviewPayload> = {},
 ): Promise<void> {
-  await reloadBoundaryFromDisk(workspaceRoot);
-  const rec = await readAllowlistRecord(workspaceRoot);
-  const locked = await getEffectiveBoundaryLocked(workspaceRoot);
-  const files = getBoundaryAllowlist();
-  const viaMcp = rec?.lockSource === 'mcp';
+  const { files, locked, viaMcp, panelReadOnly } = await readMcpBoundaryViewState(workspaceRoot);
 
   if (!viaMcp && !locked) {
-    postBoundaryToWebview(workspaceRoot, {
+    await postBoundaryToWebview(workspaceRoot, {
       files: [],
       locked: false,
       playWhip: false,
@@ -64,15 +91,13 @@ export async function syncMcpBoundaryFromDiskToWebview(
 
   if (!viaMcp) return;
 
-  postBoundaryToWebview(workspaceRoot, {
+  await postBoundaryToWebview(workspaceRoot, {
+    ...options,
     files,
     locked,
     playWhip: Boolean(options.playWhip),
-    toast: options.toast,
-    ceremony: options.ceremony,
-    ceremonyOnly: Boolean(options.ceremonyOnly),
-    panelReadOnly: locked && files.length > 0,
-    ...options,
+    panelReadOnly,
+    releaseAgentReadonly: Boolean(options.releaseAgentReadonly),
   });
 }
 
@@ -81,10 +106,14 @@ export function watchHorsewhipMetaWithNodeFs(
   workspaceRoot: string,
   onAllowlist: () => void,
   onSignal: () => void,
+  onSync?: () => void,
+  onSessionAudit?: () => void,
 ): () => void {
   const dir = `${workspaceRoot}/.git/horsewhip`;
   const allowlist = `${dir}/allowlist.json`;
   const signal = `${dir}/mcp-signal.json`;
+  const sync = `${dir}/sync.json`;
+  const sessionAudit = `${dir}/session-audit.json`;
   const watchers: fs.FSWatcher[] = [];
 
   const attach = (file: string, fn: () => void) => {
@@ -98,6 +127,8 @@ export function watchHorsewhipMetaWithNodeFs(
 
   attach(allowlist, onAllowlist);
   attach(signal, onSignal);
+  if (onSync) attach(sync, onSync);
+  if (onSessionAudit) attach(sessionAudit, onSessionAudit);
 
   let dirWatcher: fs.FSWatcher | undefined;
   try {
@@ -105,6 +136,8 @@ export function watchHorsewhipMetaWithNodeFs(
       dirWatcher = fs.watch(dir, (_event, name) => {
         if (name === 'allowlist.json') onAllowlist();
         if (name === 'mcp-signal.json') onSignal();
+        if (name === 'sync.json') onSync?.();
+        if (name === 'session-audit.json') onSessionAudit?.();
       });
     }
   } catch {

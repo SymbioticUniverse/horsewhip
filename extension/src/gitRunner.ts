@@ -120,6 +120,18 @@ export async function fetchWorkingTreeChangedFiles(cwd: string): Promise<string[
 }
 
 /** Restore tracked paths to HEAD; remove untracked paths under workspace. */
+export async function gitIsTrackedPath(cwd: string, rel: string): Promise<boolean> {
+  const p = rel.trim();
+  if (!p) return false;
+  try {
+    await execFileAsync('git', ['ls-files', '--error-unmatch', '--', p], { cwd, timeout: 15_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Restore tracked paths to HEAD; remove untracked paths under workspace. */
 export async function gitRestorePaths(cwd: string, paths: string[]): Promise<void> {
   const rel = [...new Set(paths.map((p) => p.trim()).filter(Boolean))];
   if (!rel.length) return;

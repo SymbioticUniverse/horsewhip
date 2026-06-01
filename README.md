@@ -12,7 +12,7 @@
 <br>
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-orange.svg)](https://github.com/waitamomentC/horsewhip/releases)
+[![Version](https://img.shields.io/badge/version-3.0.0-orange.svg)](https://github.com/waitamomentC/horsewhip/releases)
 [![Install](https://img.shields.io/badge/VS%20Code-Marketplace-007ACC?style=flat&logo=visualstudiocode&logoColor=white)](#安装完整版)
 [![Demo](https://img.shields.io/badge/Demo-Video%20Soon-9ca3af?style=flat)](#demo)
 
@@ -41,10 +41,10 @@
 | # | 操作 |
 |:-:|------|
 | 1 | **VS Code** → 扩展市场搜 **Horsewhip** → 安装 → 重载 |
-| 2 | 打开业务 Git 项目 → 命令面板 → **Horsewhip: 配置 Agent（MCP + Skill）** → 按提示重载窗口 |
+| 2 | 打开业务 Git 项目 → **配置 Agent**（或复制「一句话配置指令」给 AI）→ 重载 |
 | 3 | Vibecode / Cursor **MCP 设置**里确认 `horsewhip` 已启用 |
 
-插件 VSIX **内嵌 MCP + Skill**（与插件版本一致），无需再 clone 本仓。
+插件 VSIX **内嵌 MCP + Skill + /horsewhip 命令**（与插件版本一致），无需 clone 本仓。侧栏可 **复制一句话配置指令** 粘贴给 AI。
 
 **备选（开发者 / CI）：** 在本仓库执行 `npm run setup:agent -- --project /path/to/your-app`，或指定扩展目录：
 
@@ -130,8 +130,19 @@ sequenceDiagram
 | 收工 | `task_complete` | **第二声鞭**；**你本人 commit** |
 | 换任务 | 可选 `unlock` | 泳道空白 / 解锁 |
 
-MCP 工具：`lock_paths` · `unlock` · `get_boundary` · `expand_boundary` · `whip_ceremony` · `task_complete`（`suggest_scope` 占位）。  
-Skill 细则：[agent/skills/horsewhip/SKILL.md](./agent/skills/horsewhip/SKILL.md)
+### 两相位：生长 + 整理
+
+| 命令 | 相位 | 一句话 |
+|------|------|--------|
+| **`/horsewhip-lock`** | **生长** | 全锁，只新建；**用户 commit** |
+| **`/horsewhip-lock-auto`** | **生长 · 全自动** | 全锁 + **`finish_auto` 代 commit**（显式 opt-in）；**push 仍本人** |
+| **`/horsewhip`** | **整理 / 圈定** | 圈内可删可并 refactor |
+| **`/horsewhip-auto`** | **整理 · 全自动** | 圈定整理 + **`finish_auto` 代 commit**（显式 opt-in）；**push 仍本人** |
+
+**全锁生长，挥鞭整理。** 详见 [docs/decouple-architecture.md](./docs/decouple-architecture.md)。
+
+MCP 工具：`lock_intent` · `lock_decouple` · `lock_paths` · `unlock` · `get_boundary` · `expand_boundary` · `record_write` · `whip_ceremony` · `task_complete` · `auto_commit` · `finish_auto`。  
+Skill：`horsewhip` · `horsewhip-lock` · `horsewhip-lock-auto` · `horsewhip-auto`
 
 ---
 
@@ -170,12 +181,6 @@ Skill 细则：[agent/skills/horsewhip/SKILL.md](./agent/skills/horsewhip/SKILL.
 
 ---
 
-## Web Demo
-
-无插件、无守门：`git clone … && open index.html`
-
----
-
 ## Demo
 
 > 视频即将发布。
@@ -201,6 +206,8 @@ Skill 细则：[agent/skills/horsewhip/SKILL.md](./agent/skills/horsewhip/SKILL.
 
 ## For Developers
 
+泳道 UI 仅随 **VS Code 扩展** 分发（`src/app` → `script.js` → `extension/media/`），无独立浏览器站点。
+
 ```bash
 npm run build:extension
 npm run build:mcp
@@ -213,8 +220,19 @@ npm run setup:agent -- --project /path/to/your-app
 
 ## 软著与国内 Git 登记（简要）
 
-- **`git commit` / `push` 请本人完成**，勿让 Vibecode Agent 代提交。
-- 材料可用：挥鞭圈定、越界拦截、泳道截图。
+Horsewhip 默认要求 **Agent 不代你提交 Git 历史**；`/horsewhip-lock-auto` 虽可在收工时自动 `git commit`，**`git push` 仍请本人完成**。
+
+| 操作 | 谁来做 | 说明 |
+|------|--------|------|
+| **`git commit`** | **默认：本人** | `/horsewhip`、`/horsewhip-lock` 收工后自行 commit |
+| **`git commit`** | **可选：Agent** | 仅当用户显式使用 **`/horsewhip-lock-auto`**（`horsewhip_finish_auto`）；仍走 pre-commit 守门，禁止 `--no-verify` |
+| **`git push`** | **始终：本人** | 勿让 Agent 代 push；与国内软著登记、公开仓库作者归属一致 |
+
+**为何 push 必须本人：** 软著与常见登记材料需要可核验的 **提交者 / 推送者** 与开发过程记录；Agent 代 push 会模糊「谁在何时以何种身份发布代码」，也不利于你本人核对 diff 后再对外发布。
+
+**建议流程：** Agent 收工（或 `-auto` commit）→ **你在本地看 diff / 泳道** → **本人 `git push`**（有 `origin` 时）。
+
+登记材料可参考：挥鞭圈定记录、越界拦截、泳道 **Cn / Vn** 截图、`.git/horsewhip/session-audit.json` 因果链（本地，勿提交业务仓）。
 
 ---
 

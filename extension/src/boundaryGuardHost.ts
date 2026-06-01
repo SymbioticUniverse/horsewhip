@@ -3,6 +3,7 @@ import {
   buildCorrectionPrompt,
   buildNoBoundaryHint,
   computeBoundaryGuard,
+  computeBoundaryGuardForRecord,
   type BoundaryGuardResult,
 } from './boundaryGuard';
 import {
@@ -20,10 +21,11 @@ import {
 import { isHorsewhipPreCommitHookInstalled } from './boundaryGitHook';
 import {
   clearCommitBlockedMarker,
+  readAllowlistRecord,
   readCommitBlockedMarker,
   writeCommitBlockedMarker,
 } from './boundaryPersist';
-import { fetchWorkingTreeChangedFiles, gitRestorePaths } from './gitRunner';
+import { fetchWorkingTreeChangedFiles, gitIsTrackedPath, gitRestorePaths } from './gitRunner';
 import { getCachedTotals, onGuardStatsChanged, recordGuardEvent, buildOverreachAuditChain } from './guardStats';
 import { insertTextIntoChat } from './chatInsert';
 
@@ -36,6 +38,15 @@ const BLOCK_PROMPT_DEBOUNCE_MS = 4000;
 
 export function setGuardWebviewNotifier(fn: ((payload: object) => void) | undefined): void {
   notifyWebview = fn;
+}
+
+async function computeEffectiveGuard(
+  workspaceRoot: string,
+  _allowlist: string[],
+  actual: string[],
+): Promise<BoundaryGuardResult> {
+  const rec = await readAllowlistRecord(workspaceRoot);
+  return computeBoundaryGuardForRecord(rec, actual, (rel) => gitIsTrackedPath(workspaceRoot, rel));
 }
 
 export function getLastGuardResult(): BoundaryGuardResult | null {
@@ -117,7 +128,7 @@ export async function evaluateCommitGuard(workspaceRoot: string): Promise<Commit
   const locked = await getEffectiveBoundaryLocked(workspaceRoot);
   const allowlist = locked ? await getEffectiveAllowlist(workspaceRoot) : [];
   const actual = await fetchWorkingTreeChangedFiles(workspaceRoot);
-  const result = computeBoundaryGuard(allowlist, actual);
+  const result = await computeEffectiveGuard(workspaceRoot, allowlist, actual);
   lastResult = result;
   updateStatusBar(result);
   pushGuardStatus(result);
@@ -297,7 +308,7 @@ export async function processCommitBlockedMarker(workspaceRoot: string): Promise
 
   const allowlist = await getEffectiveAllowlist(workspaceRoot);
   const actual = await fetchWorkingTreeChangedFiles(workspaceRoot);
-  const result = computeBoundaryGuard(allowlist, actual);
+  const result = await computeEffectiveGuard(workspaceRoot, allowlist, actual);
   lastResult = result;
   updateStatusBar(result);
 
@@ -420,7 +431,7 @@ export async function runBoundaryGuardCheck(
 ): Promise<BoundaryGuardResult> {
   const allowlist = await getEffectiveAllowlist(workspaceRoot);
   const actual = await fetchWorkingTreeChangedFiles(workspaceRoot);
-  const result = computeBoundaryGuard(allowlist, actual);
+  const result = await computeEffectiveGuard(workspaceRoot, allowlist, actual);
   lastResult = result;
   updateStatusBar(result);
   pushGuardStatus(result);

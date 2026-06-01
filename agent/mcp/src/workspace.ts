@@ -1,5 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 function isUnexpandedTemplate(value: string): boolean {
   return value.includes('${');
@@ -46,4 +50,24 @@ export function normalizeRelPaths(workspaceRoot: string, paths: string[]): strin
     }
   }
   return [...new Set(out.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+export async function gitIsTrackedPath(workspaceRoot: string, rel: string): Promise<boolean> {
+  const p = rel.trim();
+  if (!p) return false;
+  try {
+    await execFileAsync('git', ['ls-files', '--error-unmatch', '--', p], { cwd: workspaceRoot });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function gitTrackedFileCount(workspaceRoot: string): Promise<number> {
+  try {
+    const { stdout } = await execFileAsync('git', ['ls-files'], { cwd: workspaceRoot });
+    return stdout.split('\n').map((l) => l.trim()).filter(Boolean).length;
+  } catch {
+    return 0;
+  }
 }

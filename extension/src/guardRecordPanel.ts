@@ -5,6 +5,7 @@ import {
   buildShareCard,
   onGuardStatsChanged,
 } from './guardStats';
+import { onSessionAuditChanged } from './sessionAudit';
 import { buildGuardRecordHtml } from './guardRecordHtml';
 
 export class GuardRecordPanel {
@@ -26,6 +27,9 @@ export class GuardRecordPanel {
 
     this.disposables.push(
       onGuardStatsChanged((root) => {
+        if (root === this.workspaceRoot) void this.render();
+      }),
+      onSessionAuditChanged((root) => {
         if (root === this.workspaceRoot) void this.render();
       }),
     );

@@ -11,16 +11,24 @@ import {
 import {
   buildEditBlockedPrompt,
   buildWriteBlockedPrompt,
+  isDecoupleFullLock,
+  isFullWorkspaceLock,
   normalizeRelPath,
   pathIsUnderAllowlist,
 } from './boundaryGuard';
-import { clearEditBlockedMarker, writeEditBlockedMarker } from './boundaryPersist';
+import { clearEditBlockedMarker, writeBoundarySync, writeEditBlockedMarker } from './boundaryPersist';
+import {
+  appendSessionAuditEvent,
+  pathTier,
+  recordSessionWrite,
+} from './sessionAudit';
+import { readAllowlistRecord } from './boundaryPersist';
 import {
   buildOverreachAuditChain,
   recordGuardEvent,
 } from './guardStats';
 import { insertTextIntoChat } from './chatInsert';
-import { gitRestorePaths } from './gitRunner';
+import { gitIsTrackedPath, gitRestorePaths } from './gitRunner';
 import { isGuardIgnoredPath } from './boundaryGuard';
 
 const DIAG_SOURCE = 'horsewhip';
@@ -30,24 +38,93 @@ const AI_NOTIFY_DEBOUNCE_MS = 12000;
 let diagnostics: vscode.DiagnosticCollection | undefined;
 let sessionEditBypass = false;
 const perFileBypass = new Set<string>();
+const retryWriteByPath = new Map<string, number>();
 const lastWarnAt = new Map<string, number>();
 let lastAiNotifyAt = 0;
 const revertingPaths = new Set<string>();
+const RETRY_WRITE_WINDOW_MS = 5000;
+
+function retryPathKey(raw: string): string {
+  return normalizeRelPath(raw);
+}
+
+function consumeRetryWrite(pathRel: string): boolean {
+  const key = retryPathKey(pathRel);
+  const expiry = retryWriteByPath.get(key);
+  if (!expiry) return false;
+  if (Date.now() > expiry) {
+    retryWriteByPath.delete(key);
+    return false;
+  }
+  retryWriteByPath.delete(key);
+  return true;
+}
+
+export function allowRetryWriteForPath(pathRel: string, ttlMs = RETRY_WRITE_WINDOW_MS): void {
+  const key = retryPathKey(pathRel);
+  if (!key) return;
+  retryWriteByPath.set(key, Date.now() + Math.max(1000, ttlMs));
+}
+
+export async function clearWriteInterceptCache(workspaceRoot?: string): Promise<void> {
+  sessionEditBypass = false;
+  perFileBypass.clear();
+  retryWriteByPath.clear();
+  revertingPaths.clear();
+  lastWarnAt.clear();
+  if (workspaceRoot) {
+    await clearEditBlockedMarker(workspaceRoot);
+    await refreshEditorsForBoundary(workspaceRoot);
+  }
+}
 
 async function recordOverreachIntercept(
   workspaceRoot: string,
   rel: string,
   allowed: string[],
   kind: 'write' | 'edit',
-  reason: 'no-pasture' | 'outside-pasture',
+  reason: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked',
 ): Promise<void> {
-  const auditChain = reason === 'outside-pasture' ? buildOverreachAuditChain(rel, allowed) : undefined;
+  const rec = await readAllowlistRecord(workspaceRoot);
+  const fullLock = isFullWorkspaceLock(rec);
+  const auditChain = reason === 'outside-pasture' || reason === 'full-lock-tracked'
+    ? buildOverreachAuditChain(rel, allowed)
+    : undefined;
+  const inlinePrompt =
+    reason === 'outside-pasture' || reason === 'full-lock-tracked'
+      ? fullLock
+        ? `【horsewhip · 解耦架构 · 解锁老文件】${rel} 为已跟踪文件，默认只读。向用户确认：「必须改 ${rel} 吗？」→ 同意后 horsewhip_expand_boundary({ paths: ["${rel}"], grantedBy: "user" }) → 立即重写。否则请新建文件 + import。`
+        : `【horsewhip · 内联扩展】${rel} 不在当前 pasture。向用户确认：「${rel} 需扩入，同意吗？」→ 用户同意后调用 horsewhip_expand_boundary({ paths: ["${rel}"], inline: true, grantedBy: "user" }) → 立即重写 ${rel}。`
+      : undefined;
   const message = buildWriteBlockedPrompt(rel, allowed, reason);
   await writeEditBlockedMarker(workspaceRoot, {
     file: rel,
     allowed,
     message,
     auditChain,
+    inlineExpand: inlinePrompt
+      ? { path: rel, suggestedPaths: [rel], prompt: inlinePrompt }
+      : undefined,
+  });
+  await writeBoundarySync(workspaceRoot, {
+    source: 'extension',
+    action: 'edit_blocked',
+    lockMode: rec?.lockMode === 'full' ? 'full' : 'pasture',
+    mode: rec?.mode === 'append-only' ? 'append-only' : 'pasture',
+    locked: Boolean(rec?.locked),
+    allowed,
+    blockedPath: rel,
+    blockedReason: reason,
+  });
+  void appendSessionAuditEvent(workspaceRoot, {
+    type: 'strict_block',
+    file: rel,
+    reason:
+      reason === 'full-lock-tracked'
+        ? '解耦架构：已跟踪文件默认只读'
+        : reason === 'outside-pasture'
+          ? '不在核心/边缘范围'
+          : '尚未圈定',
   });
   void recordGuardEvent(workspaceRoot, {
     kind,
@@ -98,19 +175,34 @@ export function isEditBypassed(rel: string): boolean {
 export async function shouldBlockEdit(
   workspaceRoot: string,
   rel: string,
-): Promise<{ block: boolean; allowed: string[]; reason?: 'no-pasture' | 'outside-pasture' }> {
+): Promise<{ block: boolean; allowed: string[]; reason?: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked' }> {
   const { mode } = editGuardConfig();
   if (mode === 'off' || !isGuardActive()) return { block: false, allowed: [] };
 
+  const rec = await readAllowlistRecord(workspaceRoot);
   const locked = await getEffectiveBoundaryLocked(workspaceRoot);
   const allowed = locked ? await getEffectiveAllowlist(workspaceRoot) : [];
 
-  if (!locked || !allowed.length) {
+  if (!locked) {
     return { block: false, allowed: [] };
   }
 
   if (isEditBypassed(rel)) return { block: false, allowed };
+
+  if (isFullWorkspaceLock(rec)) {
+    if (pathIsUnderAllowlist(rel, allowed)) return { block: false, allowed };
+    const tracked = await gitIsTrackedPath(workspaceRoot, rel);
+    if (!tracked) return { block: false, allowed };
+    if (consumeRetryWrite(rel)) return { block: false, allowed };
+    return { block: true, allowed, reason: 'full-lock-tracked' };
+  }
+
+  if (!allowed.length) {
+    return { block: false, allowed: [] };
+  }
+
   const under = pathIsUnderAllowlist(rel, allowed);
+  if (!under && consumeRetryWrite(rel)) return { block: false, allowed };
   return { block: !under, allowed, reason: under ? undefined : 'outside-pasture' };
 }
 
@@ -319,12 +411,26 @@ export async function enforceWriteGuard(
 }
 
 function registerWorkspaceWriteWatchers(context: vscode.ExtensionContext): void {
+  const recordPastureWrite = (uri: vscode.Uri, root: string) => {
+    void (async () => {
+      const rel = relPathFromUri(uri, root);
+      if (!rel || isGuardIgnoredPath(rel)) return;
+      const rec = await readAllowlistRecord(root);
+      if (!rec?.locked) return;
+      const { block } = await shouldBlockEdit(root, rel);
+      if (block) return;
+      const tier = pathTier(rel, rec.tiers);
+      await recordSessionWrite(root, rel, tier);
+    })();
+  };
+
   const attach = (folder: vscode.WorkspaceFolder) => {
     const root = folder.uri.fsPath;
     const pattern = new vscode.RelativePattern(folder, '**/*');
     const watcher = vscode.workspace.createFileSystemWatcher(pattern, false, false, false);
     const onFs = (uri: vscode.Uri) => {
       void enforceWriteGuard(uri, root);
+      recordPastureWrite(uri, root);
     };
     watcher.onDidChange(onFs);
     watcher.onDidCreate(onFs);
@@ -349,10 +455,7 @@ export async function onBoundaryLockChanged(
   files: string[],
 ): Promise<void> {
   if (!locked || !files.length) {
-    sessionEditBypass = false;
-    perFileBypass.clear();
-    lastWarnAt.clear();
-    if (workspaceRoot) await clearEditBlockedMarker(workspaceRoot);
+    await clearWriteInterceptCache(workspaceRoot);
   }
   if (workspaceRoot) await refreshEditorsForBoundary(workspaceRoot);
 }
@@ -418,6 +521,17 @@ export function registerBoundaryEditGuard(context: vscode.ExtensionContext): voi
     vscode.workspace.onDidSaveTextDocument((doc) => {
       const root = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath;
       if (root) void enforceWriteGuard(doc.uri, root);
+      if (!root || doc.uri.scheme !== 'file') return;
+      void (async () => {
+        const rel = relPathForDoc(doc, root);
+        if (!rel || isGuardIgnoredPath(rel)) return;
+        const { block } = await shouldBlockEdit(root, rel);
+        if (block) return;
+        const rec = await readAllowlistRecord(root);
+        if (!rec?.locked) return;
+        const tier = pathTier(rel, rec.tiers);
+        await recordSessionWrite(root, rel, tier);
+      })();
     }),
 
     vscode.workspace.onDidChangeTextDocument((e) => {

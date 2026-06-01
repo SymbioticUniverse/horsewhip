@@ -1,8 +1,8 @@
-import { readAllowlistRecord } from './boundaryPersist';
+import { isMcpAgentPanelReadOnly, readAllowlistRecord } from './boundaryPersist';
 
 export async function isMcpAgentPanelLock(workspaceRoot: string): Promise<boolean> {
   const rec = await readAllowlistRecord(workspaceRoot);
-  return Boolean(rec?.locked && rec.lockSource === 'mcp' && (rec.allowed?.length ?? 0) > 0);
+  return isMcpAgentPanelReadOnly(rec);
 }
 
 function normalizePaths(files: string[]): string[] {
@@ -28,7 +28,7 @@ export async function shouldBlockWebviewBoundaryChange(
   if (!active) return { block: false, currentFiles: [] };
   const rec = await readAllowlistRecord(workspaceRoot);
   const currentFiles = rec?.allowed ?? [];
-  if (!incoming.locked) return { block: true, currentFiles };
+  if (!incoming.locked) return { block: false, currentFiles };
   if (!sameAllowlistPaths(incoming.files, currentFiles)) {
     return { block: true, currentFiles };
   }
@@ -36,4 +36,4 @@ export async function shouldBlockWebviewBoundaryChange(
 }
 
 export const MCP_PANEL_READONLY_MSG =
-  'Agent 圈定中：泳道为只读。请等 Agent 完成（task_complete / unlock）后再改边界或解锁。';
+  'Agent 圈定中：不可改选或重圈边界。Agent 收工（task_complete）后可操作；也可点「解锁」强制接管。';

@@ -15,6 +15,8 @@ const mcpDest = path.join(extRoot, 'media', 'mcp');
 const mcpBundleOut = path.join(mcpDest, 'dist', 'index.js');
 const skillSrc = path.join(repoRoot, 'agent', 'skills', 'horsewhip');
 const skillDest = path.join(extRoot, 'media', 'skills', 'horsewhip');
+const skillAutoSrc = path.join(repoRoot, 'agent', 'skills', 'horsewhip-auto');
+const skillAutoDest = path.join(extRoot, 'media', 'skills', 'horsewhip-auto');
 
 function run(cmd, args, cwd) {
   const r = spawnSync(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
@@ -89,14 +91,83 @@ fs.writeFileSync(
 fs.rmSync(skillDest, { recursive: true, force: true });
 fs.cpSync(skillSrc, skillDest, { recursive: true });
 
+const skillLockSrc = path.join(repoRoot, 'agent', 'skills', 'horsewhip-lock');
+const skillLockDest = path.join(extRoot, 'media', 'skills', 'horsewhip-lock');
+if (fs.existsSync(skillLockSrc)) {
+  fs.rmSync(skillLockDest, { recursive: true, force: true });
+  fs.cpSync(skillLockSrc, skillLockDest, { recursive: true });
+  console.log('synced agent/skills/horsewhip-lock → extension/media/skills/horsewhip-lock');
+}
+
 const commandSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip.md');
+const commandLockSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip-lock.md');
 const commandDestDir = path.join(extRoot, 'media', 'commands');
+
+const skillLockAutoSrc = path.join(repoRoot, 'agent', 'skills', 'horsewhip-lock-auto');
+const skillLockAutoDest = path.join(extRoot, 'media', 'skills', 'horsewhip-lock-auto');
+if (fs.existsSync(skillLockAutoSrc)) {
+  fs.rmSync(skillLockAutoDest, { recursive: true, force: true });
+  fs.cpSync(skillLockAutoSrc, skillLockAutoDest, { recursive: true });
+  console.log('synced agent/skills/horsewhip-lock-auto → extension/media/skills/horsewhip-lock-auto');
+}
+if (fs.existsSync(skillAutoSrc)) {
+  fs.rmSync(skillAutoDest, { recursive: true, force: true });
+  fs.cpSync(skillAutoSrc, skillAutoDest, { recursive: true });
+  console.log('synced agent/skills/horsewhip-auto → extension/media/skills/horsewhip-auto');
+}
+
+const commandLockAutoSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip-lock-auto.md');
+const commandAutoSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip-auto.md');
+if (fs.existsSync(commandLockAutoSrc)) {
+  fs.mkdirSync(commandDestDir, { recursive: true });
+  fs.copyFileSync(commandLockAutoSrc, path.join(commandDestDir, 'horsewhip-lock-auto.md'));
+  console.log('synced agent/commands/horsewhip-lock-auto.md → extension/media/commands/horsewhip-lock-auto.md');
+}
+if (fs.existsSync(commandAutoSrc)) {
+  fs.mkdirSync(commandDestDir, { recursive: true });
+  fs.copyFileSync(commandAutoSrc, path.join(commandDestDir, 'horsewhip-auto.md'));
+  console.log('synced agent/commands/horsewhip-auto.md → extension/media/commands/horsewhip-auto.md');
+}
 if (fs.existsSync(commandSrc)) {
   fs.mkdirSync(commandDestDir, { recursive: true });
   fs.copyFileSync(commandSrc, path.join(commandDestDir, 'horsewhip.md'));
   console.log('synced agent/commands/horsewhip.md → extension/media/commands/horsewhip.md');
 }
+if (fs.existsSync(commandLockSrc)) {
+  fs.mkdirSync(commandDestDir, { recursive: true });
+  fs.copyFileSync(commandLockSrc, path.join(commandDestDir, 'horsewhip-lock.md'));
+  console.log('synced agent/commands/horsewhip-lock.md → extension/media/commands/horsewhip-lock.md');
+}
 
 const bundleKb = Math.round(fs.statSync(mcpBundleOut).size / 1024);
+
+try {
+  fs.chmodSync(path.join(extRoot, 'media', 'setup-agent-from-bundle.mjs'), 0o755);
+} catch {
+  /* windows */
+}
+
+fs.writeFileSync(
+  path.join(extRoot, 'media', 'agent-bundle.json'),
+  `${JSON.stringify(
+    {
+      horsewhipExtensionVersion: extPkg.version,
+      mcpEntry: 'media/mcp/dist/index.js',
+      skillDir: 'media/skills/horsewhip',
+      skillAutoDir: 'media/skills/horsewhip-auto',
+      skillLockDir: 'media/skills/horsewhip-lock',
+      slashCommand: 'media/commands/horsewhip.md',
+      slashCommandAuto: 'media/commands/horsewhip-auto.md',
+      slashCommandLock: 'media/commands/horsewhip-lock.md',
+      setupScript: 'media/setup-agent-from-bundle.mjs',
+      onboardingDoc: 'media/agent-onboarding.md',
+      bundledAt: new Date().toISOString(),
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+console.log(`synced agent-bundle.json + setup-agent-from-bundle.mjs`);
 console.log(`synced MCP bundle (${bundleKb} KB, 1 file) → extension/media/mcp/dist/index.js`);
 console.log('synced agent/skills/horsewhip → extension/media/skills/horsewhip');

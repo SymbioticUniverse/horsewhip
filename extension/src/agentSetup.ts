@@ -153,16 +153,99 @@ export function bundledSlashCommandPath(extensionUri: vscode.Uri): string {
   return path.join(extensionUri.fsPath, 'media', 'commands', 'horsewhip.md');
 }
 
-async function copyAgentSlashCommand(
+export function bundledSetupScriptPath(extensionUri: vscode.Uri): string {
+  return path.join(extensionUri.fsPath, 'media', 'setup-agent-from-bundle.mjs');
+}
+
+export function bundledOnboardingDocPath(extensionUri: vscode.Uri): string {
+  return path.join(extensionUri.fsPath, 'media', 'agent-onboarding.md');
+}
+
+export type BundledAgentPointer = {
+  extensionRoot: string;
+  extensionVersion: string;
+  mcpEntry: string;
+  skillDir: string;
+  slashCommand: string;
+  setupScript: string;
+  onboardingDoc: string;
+  vscodeCommand: string;
+  updatedAt: string;
+  /** 复制给 AI：走 VS Code 命令（推荐） */
+  userPrompt: string;
+  /** 复制给 AI：走 node 脚本（终端 Agent） */
+  userPromptCli: string;
+};
+
+export function buildBundledAgentPointer(
+  extensionUri: vscode.Uri,
+  extensionVersion: string,
+): BundledAgentPointer {
+  const root = extensionUri.fsPath;
+  const setupScript = bundledSetupScriptPath(extensionUri);
+  const userPrompt =
+    '我已在 VS Code/Cursor 安装 Horsewhip 插件。请在本项目执行 VS Code 命令「Horsewhip: 配置 Agent（MCP + Skill）」（命令 ID: horsewhip.setupAgent），完成后提醒我重载窗口并在 MCP 设置里启用 horsewhip。改代码前请用 /horsewhip、/horsewhip-lock、/horsewhip-lock-auto 或 /horsewhip-auto。';
+  const userPromptCli =
+    `请从 Horsewhip 插件内嵌包配置 Agent：读取 .git/horsewhip/bundled-agent.json，对当前 Git 项目运行 node "${setupScript}" --project . ，然后提醒我重载窗口并用 /horsewhip 或 /horsewhip-auto 开始任务。`;
+  return {
+    extensionRoot: root,
+    extensionVersion,
+    mcpEntry: bundledMcpEntry(extensionUri),
+    skillDir: bundledSkillDir(extensionUri),
+    slashCommand: bundledSlashCommandPath(extensionUri),
+    setupScript,
+    onboardingDoc: bundledOnboardingDocPath(extensionUri),
+    vscodeCommand: 'horsewhip.setupAgent',
+    updatedAt: new Date().toISOString(),
+    userPrompt,
+    userPromptCli,
+  };
+}
+
+export function buildAgentOnboardingPrompt(
+  extensionUri: vscode.Uri,
+  extensionVersion: string,
+): string {
+  return buildBundledAgentPointer(extensionUri, extensionVersion).userPrompt;
+}
+
+export async function writeBundledAgentPointer(
+  extensionUri: vscode.Uri,
+  workspaceRoot: string,
+  extensionVersion: string,
+): Promise<void> {
+  const file = path.join(workspaceRoot, '.git', 'horsewhip', 'bundled-agent.json');
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await fs.promises.writeFile(
+    file,
+    `${JSON.stringify(buildBundledAgentPointer(extensionUri, extensionVersion), null, 2)}\n`,
+    'utf8',
+  );
+}
+
+async function copyAgentSlashCommands(
   extensionUri: vscode.Uri,
   workspaceRoot: string,
 ): Promise<boolean> {
-  const src = bundledSlashCommandPath(extensionUri);
-  if (!fs.existsSync(src)) return false;
-  const destDir = path.join(workspaceRoot, '.cursor', 'commands');
-  await fs.promises.mkdir(destDir, { recursive: true });
-  await fs.promises.copyFile(src, path.join(destDir, 'horsewhip.md'));
-  return true;
+  const commandDir = path.join(extensionUri.fsPath, 'media', 'commands');
+  const commandFiles = [
+    'horsewhip.md',
+    'horsewhip-lock.md',
+    'horsewhip-lock-auto.md',
+    'horsewhip-auto.md',
+  ];
+  let copied = false;
+  for (const name of commandFiles) {
+    const src = path.join(commandDir, name);
+    if (!fs.existsSync(src)) continue;
+    copied = true;
+    for (const sub of ['.cursor/commands', '.claude/commands']) {
+      const destDir = path.join(workspaceRoot, sub);
+      await fs.promises.mkdir(destDir, { recursive: true });
+      await fs.promises.copyFile(src, path.join(destDir, name));
+    }
+  }
+  return copied;
 }
 
 export function bundledMcpManifestPath(extensionUri: vscode.Uri): string {
@@ -550,7 +633,23 @@ export async function setupAgentInWorkspace(
 
   await copyDirRecursive(skillSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip'));
   await copyDirRecursive(skillSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip'));
-  const hasSlashCommand = await copyAgentSlashCommand(extensionUri, workspaceRoot);
+  const skillAutoSrc = path.join(extensionUri.fsPath, 'media', 'skills', 'horsewhip-auto');
+  if (fs.existsSync(skillAutoSrc)) {
+    await copyDirRecursive(skillAutoSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip-auto'));
+    await copyDirRecursive(skillAutoSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip-auto'));
+  }
+  const skillLockSrc = path.join(extensionUri.fsPath, 'media', 'skills', 'horsewhip-lock');
+  if (fs.existsSync(skillLockSrc)) {
+    await copyDirRecursive(skillLockSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip-lock'));
+    await copyDirRecursive(skillLockSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip-lock'));
+  }
+  const skillLockAutoSrc = path.join(extensionUri.fsPath, 'media', 'skills', 'horsewhip-lock-auto');
+  if (fs.existsSync(skillLockAutoSrc)) {
+    await copyDirRecursive(skillLockAutoSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip-lock-auto'));
+    await copyDirRecursive(skillLockAutoSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip-lock-auto'));
+  }
+  const hasSlashCommand = await copyAgentSlashCommands(extensionUri, workspaceRoot);
+  await writeBundledAgentPointer(extensionUri, workspaceRoot, extensionVersion);
   await writeAgentSetupStamp(workspaceRoot, extensionVersion, mcpEntry, mcpHash);
 
   const skillNote =
@@ -558,13 +657,15 @@ export async function setupAgentInWorkspace(
       ? 'Skill 已复制到 .cursor/skills 与 .claude/skills。'
       : 'Skill 复制可能不完整，请检查 skills 目录。';
   const slashNote = hasSlashCommand
-    ? 'Cursor 斜杠命令已写入 .cursor/commands/horsewhip.md — 对话输入 /horsewhip 强制走边界流程。'
+    ? '斜杠命令已写入 .cursor/commands 与 .claude/commands（/horsewhip, /horsewhip-lock, /horsewhip-lock-auto, /horsewhip-auto）。'
     : '';
 
   return {
     ok: true,
     message: [
+      '已从插件内嵌包写入 MCP + Skill（无需 clone horsewhip 仓库）。',
       '已写入 .cursor/mcp.json、.mcp.json，并记录 .git/horsewhip/agent-setup.json。',
+      '已写入 .git/horsewhip/bundled-agent.json — 可把其中 userPrompt 复制给 AI 一键配置其它项目。',
       skillNote,
       slashNote,
       '',
@@ -734,7 +835,13 @@ export async function runAgentSetupCheck(
 
 export async function bootstrapAgentSetupChecks(context: vscode.ExtensionContext): Promise<void> {
   const upgraded = await noteExtensionVersion(context);
+  const version = context.extension.packageJSON.version as string;
   for (const root of gitWorkspaceRoots()) {
+    try {
+      await writeBundledAgentPointer(context.extensionUri, root, version);
+    } catch {
+      /* non-fatal */
+    }
     await promptAgentSetupIfNeeded(context, root, { afterUpgrade: upgraded });
   }
 }

@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import {
   getBoundaryAllowlist,
-  getEffectiveBoundaryLocked,
   reloadBoundaryFromDisk,
+  setBoundaryAllowlistWorkspaceRoot,
 } from './boundaryAllowlist';
 import { refreshEditorsForBoundary } from './boundaryEditGuard';
 import {
@@ -11,7 +11,7 @@ import {
   syncBoundaryLockFromWebview,
 } from './boundaryGuardHost';
 import { isHorsewhipPreCommitHookInstalled, installHorsewhipPreCommitHook } from './boundaryGitHook';
-import { readAllowlistRecord } from './boundaryPersist';
+import { isMcpAgentPanelReadOnly, isMcpDiskLock, readAllowlistRecord } from './boundaryPersist';
 import { postBoundaryToWebview } from './boundaryWebviewSync';
 import { gitBranchDisplay } from './gitRunner';
 
@@ -25,6 +25,7 @@ export type BoundaryHostSyncOptions = {
 
 /** Reload allowlist from disk into extension memory; refresh editors + guard (no webview). */
 export async function syncBoundaryMemoryFromDisk(workspaceRoot: string): Promise<boolean> {
+  setBoundaryAllowlistWorkspaceRoot(workspaceRoot);
   const locked = await reloadBoundaryFromDisk(workspaceRoot);
   const files = getBoundaryAllowlist();
   await syncBoundaryLockFromWebview(workspaceRoot, files, locked);
@@ -45,16 +46,16 @@ export async function applyBoundaryFromExternalSource(
   const locked = await syncBoundaryMemoryFromDisk(workspaceRoot);
   const files = getBoundaryAllowlist();
   const rec = await readAllowlistRecord(workspaceRoot);
-  const viaMcp = rec?.lockSource === 'mcp';
+  const viaMcp = isMcpDiskLock(rec);
 
-  if (options.syncWebview !== false && viaMcp) {
-    postBoundaryToWebview(workspaceRoot, {
-      files,
+  if (options.syncWebview !== false && (viaMcp || !locked)) {
+    await postBoundaryToWebview(workspaceRoot, {
+      files: locked ? files : [],
       locked,
       playWhip: Boolean(options.playWhip),
       toast: options.toast,
       ceremony: options.ceremony,
-      panelReadOnly: locked && files.length > 0,
+      panelReadOnly: locked && isMcpAgentPanelReadOnly(rec),
     });
   }
 

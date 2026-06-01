@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
+  buildAgentOnboardingPrompt,
   checkAgentSetup,
   formatAgentSetupReport,
   gitWorkspaceRoots,
@@ -129,6 +130,15 @@ export function registerAgentSetupUi(context: vscode.ExtensionContext): void {
         if (root) await clearMcpTrustBlock(root);
         refreshAgentSetupStatus(context, root);
       }
+    }),
+
+    vscode.commands.registerCommand('horsewhip.copyAgentOnboardingPrompt', async () => {
+      const version = context.extension.packageJSON.version as string;
+      const text = buildAgentOnboardingPrompt(context.extensionUri, version);
+      await vscode.env.clipboard.writeText(text);
+      vscode.window.showInformationMessage(
+        '已复制「一句话配置 Agent」到剪贴板 — 粘贴给 Cursor/Claude 即可。',
+      );
     }),
 
     vscode.commands.registerCommand('horsewhip.checkAgentSetup', async (workspaceRoot?: string) => {

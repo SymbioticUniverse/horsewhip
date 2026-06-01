@@ -9,6 +9,7 @@ import {
 
 const TRUST_BLOCK_FILE = 'mcp-trust-blocked.json';
 const alertedKeys = new Set<string>();
+const allowlistWarningKeys = new Set<string>();
 
 export function hasMcpIntegrityFailure(check: AgentSetupCheck): boolean {
   return check.issues.includes('stale_hash');
@@ -147,6 +148,17 @@ export async function assertMcpTrustForBridge(
   if (hasMcpIntegrityFailure(check)) {
     await showMcpTamperBlockedAlert(context, workspaceRoot, check);
     return false;
+  }
+
+  if (source === 'allowlist') {
+    const key = `${workspaceRoot}::${check.issues.join('|')}`;
+    if (!allowlistWarningKeys.has(key)) {
+      allowlistWarningKeys.add(key);
+      void vscode.window.showWarningMessage(
+        'horsewhip：Agent 配置与插件存在非哈希差异，信号会受限，但 allowlist 将继续同步以避免边界卡死。',
+      );
+    }
+    return true;
   }
 
   if (source === 'signal') {

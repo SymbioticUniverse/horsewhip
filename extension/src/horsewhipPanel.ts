@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { onHorsewhipPanelOpened } from './boundaryWebviewSync';
+import { getWorkspaceRoot } from './workspaceGate';
 import { HorsewhipTimeline } from './horsewhipTimeline';
 
 export class HorsewhipPanel {
@@ -31,6 +33,8 @@ export class HorsewhipPanel {
     if (HorsewhipPanel.instance) {
       HorsewhipPanel.instance.panel.reveal(vscode.ViewColumn.One, false);
       await HorsewhipPanel.instance.timeline.refresh();
+      const root = getWorkspaceRoot();
+      if (root) onHorsewhipPanelOpened(root);
       return HorsewhipPanel.instance;
     }
 
@@ -50,6 +54,8 @@ export class HorsewhipPanel {
 
     HorsewhipPanel.instance = new HorsewhipPanel(panel, extensionUri, storageUri);
     await HorsewhipPanel.instance.timeline.refresh();
+    const root = getWorkspaceRoot();
+    if (root) onHorsewhipPanelOpened(root);
     return HorsewhipPanel.instance;
   }
 

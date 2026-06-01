@@ -86,7 +86,7 @@ flowchart LR
 
 | 方案 | 能缓解什么 | 不能解决什么 | 建议 |
 |------|------------|--------------|------|
-| **MCP 二进制签名校验** | 防 **无意/恶意** 改 MCP：`stale_hash` 弹窗阻断 + MCP 进程拒绝启动 | Agent 仍可直改 allowlist（若不经 MCP） | ✅ 2.1.2：`mcpTrustGate` + `integrity.ts` |
+| **MCP 二进制签名校验** | 防 **无意/恶意** 改 MCP：`stale_hash` 弹窗阻断 + MCP 进程拒绝启动 | Agent 仍可直改 allowlist（若不经 MCP） | ✅ 3.0.0：`mcpTrustGate` + `integrity.ts` |
 | **MCP 装到系统路径** | 提高改 MCP 成本 | allowlist / hook / 业务文件仍可写 | 完整版文档推荐 `--global-claude` / 全局 MCP |
 | **扩展端交叉验证 lockSource** | 发现 MCP 与 UI 状态不一致时告警 | 不能防 Agent 直写 JSON | 可做：unlock 必须经 webview 或用户确认 |
 | **allowlist 完整性（HMAC / 签名）** | 扩展只信带签名的 allowlist 变更 | 密钥仍在本地，Agent 可偷 | 中等成本，适合「防误改」多于「防恶意 Agent」 |
@@ -114,11 +114,11 @@ flowchart LR
 |--------|-----|------|
 | P1 | **文档与实现一致** | 「未圈定是否可改」统一 README / guard / 用户指南 |
 | P1 | **allowlist 变更审计** | 扩展记录 lock/unlock/expand 来源与时间；异常 unlock toast |
-| P1 | **插件一键 Agent 配置** | ✅ 2.0.8：`horsewhip.setupAgent` |
-| P2 | **VSIX 内嵌 MCP 产物** | ✅ 2.0.8：`sync-mcp-bundle.js` → `media/mcp/` |
-| P2 | **MCP 路径哈希 pin** | ✅ 2.0.9：`HORSEWHIP_MCP_HASH` + `manifest.mcpDistSha256` |
-| P2 | **升级后刷新 MCP 路径** | ✅ 2.0.9：打开工作区校验 + 升级后强制提示 |
-| P2 | **stale_hash 阻断 MCP** | ✅ 2.1.2：扩展拒信号/allowlist + MCP 启动自检 exit(1) |
+| P1 | **插件一键 Agent 配置** | ✅ 3.0.0：`horsewhip.setupAgent` |
+| P2 | **VSIX 内嵌 MCP 产物** | ✅ 3.0.0：`sync-mcp-bundle.js` → `media/mcp/` |
+| P2 | **MCP 路径哈希 pin** | ✅ 3.0.0：`HORSEWHIP_MCP_HASH` + `manifest.mcpDistSha256` |
+| P2 | **升级后刷新 MCP 路径** | ✅ 3.0.0：打开工作区校验 + 升级后强制提示 |
+| P2 | **stale_hash 阻断 MCP** | ✅ 3.0.0：扩展拒信号/allowlist + MCP 启动自检 exit(1) |
 | P2 | **unlock 需用户确认** | MCP `unlock` 仅写 pending；扩展弹窗确认后生效 |
 | P2 | **守护记录 Phase 2** | PNG 分享卡、Agent 会话、Top N、泳道迷你计数器 — 见 [guard-record.md](./guard-record.md) |
 | P3 | **npm 发布 `@horsewhip/mcp-server`** | 无 clone 时的 `npx` 路径；扩展生成 pin 版本 |
@@ -148,7 +148,7 @@ flowchart LR
 
 **推荐路径**：装插件 → **Horsewhip: 配置 Agent（MCP + Skill）** → 重载窗口。
 
-**2.1.0+ 完善项**：
+**3.0.0+ 完善项**：
 
 - 状态栏 **Agent 就绪 / 需更新 / 未配置**
 - 命令 **诊断 Agent 配置**（输出面板）
@@ -172,7 +172,7 @@ flowchart LR
 
 1. 用 **扩展包内** 的 `media/mcp/`（或 `agent/mcp/dist` 构建进 VSIX）作为 MCP `command` / `args`；
 2. 写入项目 `.mcp.json` + `.cursor/mcp.json`（及 `.claude/skills/horsewhip`）；
-3. **锁定版本**：配置里带 `horsewhipMcpVersion: "2.0.7"` 与 dist 哈希，扩展启动时校验；
+3. **锁定版本**：配置里带 `horsewhipMcpVersion: "3.0.0"` 与 dist 哈希，扩展启动时校验；
 4. 可选：首次打开 Git 仓库时 **提示** 一键配置（不强制）。
 
 ```mermaid
@@ -191,7 +191,7 @@ flowchart LR
 
 | 阶段 | 交付 | 用户感知 |
 |------|------|----------|
-| **4B–4C（2.0.8+）** | 扩展命令 `horsewhip.setupAgent` + VSIX 内嵌 `media/mcp/` | **推荐**：装插件 → 一键配置 |
+| **4B–4C（3.0.0+）** | 扩展命令 `horsewhip.setupAgent` + VSIX 内嵌 `media/mcp/` | **推荐**：装插件 → 一键配置 |
 | **4A（legacy）** | clone + `setup:agent` | 开发者 / 无 Marketplace 时 |
 | **4D** | npm `@horsewhip/mcp-server` + 扩展 pin；`--use-npx` 为无 VSIX 时的备选 | CI / 全局安装友好 |
 | **4E** | 扩展贡献 MCP（VS Code/Cursor 稳定 API 时） | 零 `.mcp.json` 手改 |
@@ -204,4 +204,4 @@ flowchart LR
 
 ---
 
-*horsewhip · Phase 4A 纪律层 · 非沙箱 · 最后更新：2026-05-28*
+*horsewhip · Phase 4A 纪律层 · 非沙箱 · 3.0.0*

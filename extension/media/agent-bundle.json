@@ -1,0 +1,13 @@
+{
+  "horsewhipExtensionVersion": "3.1.5",
+  "mcpEntry": "media/mcp/dist/index.js",
+  "skillDir": "media/skills/horsewhip",
+  "skillAutoDir": "media/skills/horsewhip-auto",
+  "skillLockDir": "media/skills/horsewhip-lock",
+  "slashCommand": "media/commands/horsewhip.md",
+  "slashCommandAuto": "media/commands/horsewhip-auto.md",
+  "slashCommandLock": "media/commands/horsewhip-lock.md",
+  "setupScript": "media/setup-agent-from-bundle.mjs",
+  "onboardingDoc": "media/agent-onboarding.md",
+  "bundledAt": "2026-05-30T10:41:56.176Z"
+}

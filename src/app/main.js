@@ -23,7 +23,9 @@ import '../ui/modal.js';
 import '../ui/tooltip.js';
 import '../ui/plugin.js';
 import '../ui/guard-arm.js';
+import '../ui/commit-pager.js';
 import '../audio/whip.js';
+import './commit-page.js';
 import './data.js';
 import './wire.js';
 import { bootstrap } from './bootstrap.js';
@@ -33,6 +35,7 @@ if (typeof d3 === 'undefined') {
 } else {
   try {
     bootstrap();
+    hw.wireCommitPager?.();
   } catch (err) {
     console.error('[Horsewhip] bootstrap failed:', err);
     window.__horsewhipBootError = err?.message || String(err);
@@ -42,7 +45,9 @@ if (typeof d3 === 'undefined') {
 if (hw.PER_LANE_VERSION) document.documentElement.classList.add('hw-per-lane-v');
 
 window.HorsewhipApp = {
-  loadLog: hw.loadAndRender,
+  loadLog(text, options) {
+    hw.loadAndRender(text, options || {});
+  },
   loadDemo() {
     if (typeof DEMO_GIT_LOG !== 'undefined') {
       if (hw.isPluginHost()) hw.state.pluginDemoAllFiles = true;
@@ -52,15 +57,27 @@ window.HorsewhipApp = {
   setWorkspaceFiles(paths) {
     if (!hw.isPluginHost()) return;
     hw.state.pluginDemoAllFiles = false;
-    hw.state.workspaceFiles = Array.isArray(paths) ? paths : [];
-    if (hw.state.parsed) hw.scheduleRenderFromState();
+    const next = Array.isArray(paths) ? paths : [];
+    const prev = hw.state.workspaceFiles;
+    if (
+      prev?.length === next.length
+      && prev.every((p, i) => p === next[i])
+    ) {
+      return;
+    }
+    hw.state.workspaceFiles = next;
+    if (hw.state.parsed) {
+      hw.scheduleRenderFromState({ refresh: true });
+    }
   },
   setGitBranches(branches, currentBranch) {
+    hw.state.prevGitBranch = hw.state.currentGitBranch || '';
     hw.state.gitBranches = Array.isArray(branches) ? branches : [];
     hw.state.currentGitBranch = currentBranch || '';
     if (hw.state.parsed) {
+      hw.syncParsedActiveHead(hw.state.parsed);
       hw.enrichBranchSegmentsFromGitBranches(hw.state.parsed, hw.state.gitBranches);
-      hw.scheduleRenderFromState();
+      hw.syncBranchLaneHighlight?.();
     } else {
       hw.renderBranchRail();
     }

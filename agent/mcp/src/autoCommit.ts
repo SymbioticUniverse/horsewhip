@@ -58,16 +58,30 @@ function isFullOrAppendOnly(rec: PersistedAllowlist): boolean {
   return rec.lockMode === 'full' || rec.mode === 'append-only';
 }
 
+function isDenyback(rec: PersistedAllowlist): boolean {
+  return rec.lockMode === 'denyback';
+}
+
+function pathIsDenied(rel: string, denied: string[]): boolean {
+  return pathIsUnderAllowlist(rel, denied);
+}
+
 export async function partitionCommittablePaths(
   workspaceRoot: string,
   rec: PersistedAllowlist,
   changed: string[],
 ): Promise<{ committable: string[]; blocked: string[] }> {
   const allowed = rec.allowed ?? [];
+  const denied = rec.denied ?? [];
   const committable: string[] = [];
   const blocked: string[] = [];
 
   for (const rel of changed) {
+    if (isDenyback(rec)) {
+      if (pathIsDenied(rel, denied)) blocked.push(rel);
+      else committable.push(rel);
+      continue;
+    }
     if (isFullOrAppendOnly(rec)) {
       if (pathIsUnderAllowlist(rel, allowed)) {
         committable.push(rel);

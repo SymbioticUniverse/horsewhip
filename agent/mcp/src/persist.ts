@@ -36,7 +36,10 @@ export type PersistedAllowlist = {
   tiers?: GuardTiers;
   autoMode?: boolean;
   /** `full` = 解耦架构：全部已跟踪文件只读，仅新建 + expand 解锁 */
-  lockMode?: 'pasture' | 'full';
+  /** `denyback` = 反向锁（lkback）：`denied` 内只读，其余可改 */
+  lockMode?: 'pasture' | 'full' | 'denyback';
+  /** lkback 禁止修改的路径（lockMode=denyback） */
+  denied?: string[];
   /** `append-only` = 追加模式：已有文件只读，新建自由，解锁的老文件可改 */
   mode?: 'pasture' | 'append-only';
   gitTrackedCount?: number;
@@ -99,14 +102,15 @@ export type BoundarySyncRecord = {
   at: string;
   source: 'mcp' | 'extension';
   action: BoundarySyncAction;
-  lockMode: 'pasture' | 'full';
+  lockMode: 'pasture' | 'full' | 'denyback';
   mode: 'pasture' | 'append-only';
   locked: boolean;
   allowed: string[];
+  denied?: string[];
   clearEditBlocked?: boolean;
   retryWrite?: boolean;
   blockedPath?: string;
-  blockedReason?: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked';
+  blockedReason?: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked' | 'denied-path';
 };
 
 export function allowlistFilePath(workspaceRoot: string): string {
@@ -139,7 +143,15 @@ export async function readAllowlistRecord(workspaceRoot: string): Promise<Persis
 export async function releaseAgentSession(workspaceRoot: string): Promise<void> {
   const rec = await readAllowlistRecord(workspaceRoot);
   if (!rec?.locked) return;
-  if (rec.lockMode !== 'full' && rec.mode !== 'append-only' && !(rec.allowed?.length ?? 0)) return;
+  if (
+    rec.lockMode !== 'full' &&
+    rec.lockMode !== 'denyback' &&
+    rec.mode !== 'append-only' &&
+    !(rec.allowed?.length ?? 0) &&
+    !(rec.denied?.length ?? 0)
+  ) {
+    return;
+  }
   const file = allowlistFilePath(workspaceRoot);
   const payload: PersistedAllowlist = {
     ...rec,
@@ -276,6 +288,81 @@ export async function persistDecoupleLock(
   return payload;
 }
 
+/** 反向锁（lkback）：`denied` 内只读，其余文件可自由修改。 */
+export async function persistDenybackLock(
+  workspaceRoot: string,
+  input: { task?: string; denied: string[] },
+): Promise<PersistedAllowlist> {
+  const file = allowlistFilePath(workspaceRoot);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const sortedDenied = [...new Set(input.denied.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const at = new Date().toISOString();
+  const payload: PersistedAllowlist = {
+    version: 4,
+    updatedAt: at,
+    allowed: [],
+    denied: sortedDenied,
+    locked: true,
+    guardActive: true,
+    lockSource: 'mcp',
+    agentSessionActive: true,
+    lockMode: 'denyback',
+    task: input.task ?? 'lkback 反向锁',
+    frozenAt: at,
+  };
+  await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  return payload;
+}
+
+export async function mergeDenybackPaths(
+  workspaceRoot: string,
+  addedPaths: string[],
+): Promise<PersistedAllowlist | null> {
+  const rec = await readAllowlistRecord(workspaceRoot);
+  if (!rec?.locked || rec.lockMode !== 'denyback') return null;
+  const merged = [...new Set([...(rec.denied ?? []), ...addedPaths])].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const file = allowlistFilePath(workspaceRoot);
+  const payload: PersistedAllowlist = {
+    ...rec,
+    version: 4,
+    updatedAt: new Date().toISOString(),
+    denied: merged,
+    locked: true,
+  };
+  await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  return payload;
+}
+
+export async function removeDenybackPath(
+  workspaceRoot: string,
+  pathToRemove: string,
+): Promise<PersistedAllowlist | null> {
+  const rec = await readAllowlistRecord(workspaceRoot);
+  if (!rec?.locked || rec.lockMode !== 'denyback') return null;
+  const norm = pathToRemove.replace(/\\/g, '/').replace(/^\.\/+/, '');
+  const next = (rec.denied ?? []).filter((p) => {
+    const n = p.replace(/\\/g, '/').replace(/^\.\/+/, '');
+    return n !== norm;
+  });
+  const file = allowlistFilePath(workspaceRoot);
+  const payload: PersistedAllowlist = {
+    ...rec,
+    version: 4,
+    updatedAt: new Date().toISOString(),
+    denied: next,
+    locked: next.length > 0 ? true : undefined,
+    lockMode: next.length > 0 ? 'denyback' : undefined,
+  };
+  if (!next.length) {
+    await clearAllowlistRecord(workspaceRoot);
+    return null;
+  }
+  await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  return payload;
+}
+
 /** 追加模式：默认全锁已有文件，允许新建，解锁的老文件才可改。 */
 export async function persistAppendOnlyAllowlist(
   workspaceRoot: string,
@@ -367,10 +454,18 @@ export async function writeBoundarySyncFromAllowlist(
   } = {},
 ): Promise<void> {
   const rec = await readAllowlistRecord(workspaceRoot);
-  const lockMode = rec?.lockMode === 'full' ? 'full' : 'pasture';
+  const lockMode =
+    rec?.lockMode === 'full' ? 'full' : rec?.lockMode === 'denyback' ? 'denyback' : 'pasture';
   const mode = rec?.mode === 'append-only' ? 'append-only' : 'pasture';
   const allowed = [...new Set((rec?.allowed ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const locked = Boolean(rec?.locked) && (lockMode === 'full' || mode === 'append-only' || allowed.length > 0);
+  const denied = [...new Set((rec?.denied ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const locked =
+    Boolean(rec?.locked) &&
+    (lockMode === 'full' ||
+      lockMode === 'denyback' ||
+      mode === 'append-only' ||
+      allowed.length > 0 ||
+      denied.length > 0);
   await writeBoundarySync(workspaceRoot, {
     source: 'mcp',
     action,
@@ -378,6 +473,7 @@ export async function writeBoundarySyncFromAllowlist(
     mode,
     locked,
     allowed,
+    denied: denied.length ? denied : undefined,
     clearEditBlocked: options.clearEditBlocked,
     retryWrite: options.retryWrite,
     blockedPath: options.blockedPath,

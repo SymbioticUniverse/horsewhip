@@ -20,8 +20,13 @@ const state = {
   renderGeneration: 0,
   catalog: null,
   laneSliceCache: null,
+  /** Fingerprint of lane tree — match ⇒ skip full SVG rebuild on refresh. */
+  renderTopologyKey: '',
   rawLogText: null,
-  commitLoadLimit: 100,
+  /** 0 = 最新一页（含 HEAD）；每 +1 向更早历史翻一页 */
+  commitPageIndex: 0,
+  /** 点击翻页后等待宿主拉取更长 git log */
+  pendingCommitPageIndex: null,
   totalCommitsInLog: 0,
   graphZoom: 1,
   visibleColumnWindow: null,
@@ -32,6 +37,8 @@ const state = {
   focusedFilePath: null,
   viewportAnimGeneration: 0,
   whipSoundMuted: false,
+  /** Previous checkout before latest setGitBranches (for branch-switch detection). */
+  prevGitBranch: '',
   gitBranches: [],
   currentGitBranch: '',
   highlightBranchName: null,

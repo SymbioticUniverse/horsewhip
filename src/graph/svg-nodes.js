@@ -39,14 +39,37 @@ function syncNodeRippleVisuals() {
 }
 
 function pickDefaultPulseNode(nodes, parsed) {
-  const headCol = hw.headMainlineVersion(parsed) || 1;
+  const head = hw.headCommit(parsed);
+  const headCol = (head?.versionIndex ?? head?.displayColumn ?? hw.headMainlineVersion(parsed)) || 1;
+  const headHash = head?.hash;
   const trunk = parsed.trunkLaneCommitSet || parsed.mainlineSet;
+  const onMain = hw.isOnMainBranch();
   const pulseEligible = (n) => hw.nodeCanShowTooltip(n) && !hw.isBranchGraphAnchor(n);
-  const atHead = nodes.filter((n) => pulseEligible(n) && hw.columnsMatch(n.displayColumn, headCol));
-  if (atHead.length) {
-    const onBranch = atHead.find((n) => !trunk.has(n.hash));
-    const onTrunk = atHead.find((n) => trunk.has(n.hash));
-    return (onBranch || onTrunk || atHead[0]).id;
+
+  if (headHash) {
+    const atHead = nodes.filter((n) => pulseEligible(n) && n.hash === headHash);
+    if (atHead.length) {
+      if (onMain) {
+        const onTrunk = atHead.find((n) => !n.lane?.isBranchLane && trunk.has(n.hash))
+          ?? atHead.find((n) => trunk.has(n.hash));
+        if (onTrunk) return onTrunk.id;
+      } else {
+        const onBranch = atHead.find((n) => n.lane?.isBranchLane)
+          ?? atHead.find((n) => !trunk.has(n.hash));
+        if (onBranch) return onBranch.id;
+      }
+      return atHead[0].id;
+    }
+  }
+
+  const atHeadCol = nodes.filter((n) => pulseEligible(n) && hw.columnsMatch(n.displayColumn, headCol));
+  if (atHeadCol.length) {
+    if (onMain) {
+      const onTrunk = atHeadCol.find((n) => trunk.has(n.hash));
+      return (onTrunk || atHeadCol[0]).id;
+    }
+    const onBranch = atHeadCol.find((n) => n.lane?.isBranchLane || !trunk.has(n.hash));
+    return (onBranch || atHeadCol[0]).id;
   }
   const branchTip = nodes.find((n) => pulseEligible(n) && n.lane?.isBranchLane);
   if (branchTip) return branchTip.id;

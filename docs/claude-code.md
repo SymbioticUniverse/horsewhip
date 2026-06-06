@@ -11,7 +11,7 @@ Claude 的反馈里 **MCP 进程正常、7 个工具已注册**，但 **当前�
 | 项 | Cursor / Vibecode | Claude Code |
 |----|-------------------|-------------|
 | MCP 配置文件 | `.cursor/mcp.json` | **项目根 `.mcp.json`** |
-| 工作区变量 | `${workspaceFolder}` | **`${CLAUDE_PROJECT_DIR}`** |
+| 工作区变量 | `${workspaceFolder}` | **`${CHITU_PROJECT_DIR}`** |
 | Skill 目录 | `.cursor/skills/horsewhip/` | **`.claude/skills/horsewhip/`** |
 | 不推荐 | — | `.claude/mcp.json`（非官方主路径，可能连上但不注入会话） |
 
@@ -36,7 +36,7 @@ npm run setup:agent -- --project /path/to/your-git-app --from-extension ./extens
       "command": "node",
       "args": ["/…/extensions/horsewhip/media/mcp/dist/index.js"],
       "env": {
-        "HORSEWHIP_WORKSPACE": "${CLAUDE_PROJECT_DIR}",
+        "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
         "HORSEWHIP_MCP_VERSION": "3.0.0",
         "HORSEWHIP_MCP_HASH": "abc…"
       },
@@ -105,7 +105,7 @@ Claude 里工具名通常为：
 ### 6. 工作区必须是 Git 根目录
 
 `horsewhip_lock_paths` 会检查 `.git/HEAD`。  
-`HORSEWHIP_WORKSPACE` 若仍是字面量 `${workspaceFolder}`（Cursor 变量未展开），会失败——请用 **`${CLAUDE_PROJECT_DIR}`** 或让 MCP 用 `cwd`（已在服务端增加 `CLAUDE_PROJECT_DIR` 回退）。
+`HORSEWHIP_WORKSPACE` 若仍是字面量 `${workspaceFolder}`（Cursor 变量未展开），会失败——请用 **`${CHITU_PROJECT_DIR}`** 或让 MCP 用 `cwd`（已在服务端增加 `CHITU_PROJECT_DIR` 回退）。
 
 ### 7. 仍无工具时：用户级配置
 

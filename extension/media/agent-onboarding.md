@@ -1,35 +1,37 @@
-# Horsewhip Agent — 从插件一键加载（MCP + Skill）
+# Horsewhip Agent 配置
 
-> MCP、Skill、斜杠命令 **均已内嵌在 Horsewhip VSIX**（`extension/media/`）。  
-> 无需 clone horsewhip 产品仓库。
+> **VS Code 插件**写入 `.git/horsewhip/` 与 **赤兔 `.mcp.json`**（`alwaysLoad`）。  
+> **不**写入 `.cursor` / `.claude`（Skill、斜杠命令）；Cursor 侧可选 CLI。
 
-## 给用户：复制下面任一句给 AI
-
-### 方式 A — 推荐（VS Code 命令，零路径）
+## 步骤 1 — 插件（VS Code 命令）
 
 ```text
-我已在 VS Code/Cursor 安装 Horsewhip 插件。请在本项目执行 VS Code 命令「Horsewhip: 配置 Agent（MCP + Skill）」（命令 ID: horsewhip.setupAgent），完成后提醒我重载窗口并在 MCP 设置里启用 horsewhip。改代码前请用 /horsewhip、/horsewhip-lock、/horsewhip-lock-auto 或 /horsewhip-auto。
+Horsewhip: 配置 Agent
 ```
 
-### 方式 B — AI 可跑终端时
+命令 ID：`horsewhip.setupAgent`
 
-先读 `.git/horsewhip/bundled-agent.json`（扩展打开 Git 项目后自动写入），再执行其中的 `setupScript`：
+写入：
 
-```text
-请从 Horsewhip 插件内嵌包配置 Agent：读取 .git/horsewhip/bundled-agent.json，对当前 Git 项目运行 setupScript（node …/setup-agent-from-bundle.mjs --project .），然后提醒我重载窗口。
+- `.git/horsewhip/agent-setup.json`、`bundled-agent.json`
+- `.mcp.json`（`HORSEWHIP_WORKSPACE=${CHITU_PROJECT_DIR}`，`alwaysLoad: true`）
+
+## 步骤 2 — Cursor Skill（可选，终端）
+
+仅在使用 **Cursor / Vibecode** 且需要 `/horsewhip` 斜杠命令时：
+
+```bash
+npm run setup:agent -- --project /path/to/your-git-app --from-extension "/path/to/horsewhip/extension"
 ```
 
-## 插件内嵌路径（供诊断）
+写入：
 
-| 资源 | 相对扩展根目录 |
-|------|----------------|
-| MCP | `media/mcp/dist/index.js` |
-| Skill | `media/skills/horsewhip/SKILL.md` |
-| 斜杠命令 | `media/commands/horsewhip.md` |
-| CLI 配置脚本 | `media/setup-agent-from-bundle.mjs` |
-
-## 配置完成后项目内会有
-
-- `.cursor/mcp.json`、`.mcp.json`
-- `.cursor/skills/horsewhip/`、`.claude/skills/horsewhip/`
+- `.cursor/mcp.json`
+- `.cursor/skills/horsewhip*`、`.claude/skills/horsewhip*`
 - `.cursor/commands/horsewhip*.md`、`.claude/commands/horsewhip*.md`
+
+**赤兔用户可跳过步骤 2** — MCP 已由插件写入 `.mcp.json`。
+
+## 复制给 AI 的一句话
+
+见 `.git/horsewhip/bundled-agent.json` 中的 `userPrompt` / `externalSetupCommand`。

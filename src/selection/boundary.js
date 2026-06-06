@@ -761,8 +761,9 @@ function whipHostNode() {
 }
 
 function syncNodeLockRings() {
-  d3.selectAll('.node-lock-aim').remove();
-  d3.selectAll('.node-group').each(function () {
+  const graph = hw.gScroll || d3;
+  graph.selectAll('.node-lock-aim').remove();
+  graph.selectAll('.node-group').each(function () {
     const d = d3.select(this).datum();
     if (!d?.id || !hw.state.lockedNodeIds.has(d.id)) return;
     const lane = d.lane;
@@ -799,18 +800,19 @@ function updateSelectionVisuals() {
     if (list.length) hw.tryMapMcpPathsToNodes(list);
   }
   const bundle = hw.state.selectedLink;
-  d3.selectAll('.node-selection-ring').remove();
-  d3.selectAll('.node-group').classed('node-group--selected', function () {
+  const graph = hw.gScroll || d3;
+  graph.selectAll('.node-selection-ring').remove();
+  graph.selectAll('.node-group').classed('node-group--selected', function () {
     const d = d3.select(this).datum();
     return d?.id && hw.state.selectedNodeIds.has(d.id) && !hw.state.lockedNodeIds.has(d.id);
   });
-  d3.selectAll('.node-group').classed('node-group--locked', function () {
+  graph.selectAll('.node-group').classed('node-group--locked', function () {
     const d = d3.select(this).datum();
     return d?.id && hw.state.lockedNodeIds.has(d.id);
   });
   hw.syncNodeLockRings();
   hw.setPulseNode(hw.state.pulseNodeId);
-  d3.selectAll('.link-group').classed('link-group--selected', function () {
+  graph.selectAll('.link-group').classed('link-group--selected', function () {
     const d = d3.select(this).select('.link-core').datum();
     return bundle && d && (d.id === bundle.id || d.to?.id === bundle.id);
   });

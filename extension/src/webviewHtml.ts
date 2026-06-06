@@ -21,14 +21,10 @@ export function buildGateHtml(
   folderName?: string,
 ): string {
   const isNoGit = reason === 'no-git';
-  const title = isNoGit ? 'Initialize repository' : 'Open workspace folder';
-  const body = isNoGit
-    ? `Start with a single click. ${folderName ? `Folder <code>${folderName}</code> ` : ''}is not a Git repo yet.`
-    : 'Open a project folder first. Horsewhip works on the current workspace only.';
-  const action = isNoGit ? 'gateGitInit' : 'gateOpenFolder';
-  const btnLabel = isNoGit ? 'Initialize Git' : 'Open Folder';
-
-  return `<!DOCTYPE html>
+  if (!isNoGit) {
+    const title = 'Open workspace folder';
+    const body = 'Open a project folder first. Horsewhip works on the current workspace only.';
+    return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -43,7 +39,6 @@ export function buildGateHtml(
     .card { max-width: 360px; text-align: center; }
     h1 { font-size: 18px; margin: 0 0 12px; color: #f97316; }
     p { margin: 0 0 20px; color: #9aa3b2; }
-    code { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #c4cad6; }
     button {
       background: #6d7ce8; color: #fff; border: none; border-radius: 6px;
       padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
@@ -55,11 +50,82 @@ export function buildGateHtml(
   <div class="card">
     <h1>${title}</h1>
     <p>${body}</p>
-    <button type="button" id="gate-btn">${btnLabel}</button>
+    <button type="button" id="gate-btn">Open Folder</button>
   </div>
   <script>
     const vscode = acquireVsCodeApi();
-    document.getElementById('gate-btn').onclick = () => vscode.postMessage({ type: '${action}' });
+    document.getElementById('gate-btn').onclick = () => vscode.postMessage({ type: 'gateOpenFolder' });
+  </script>
+</body>
+</html>`;
+  }
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="${csp(webview)}">
+  <style>
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #07080a; color: #e8eaed;
+      font: 400 14px/1.55 Inter, system-ui, sans-serif;
+      padding: 24px; box-sizing: border-box;
+    }
+    .card { max-width: 420px; width: 100%; text-align: left; }
+    h1 { font-size: 18px; margin: 0 0 8px; color: #f97316; text-align: center; }
+    .lead { margin: 0 0 16px; color: #9aa3b2; text-align: center; font-size: 13px; line-height: 1.5; }
+    code { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #c4cad6; }
+    .field { margin-bottom: 10px; }
+    label { display: block; margin-bottom: 4px; font-size: 11px; color: #9aa3b2; }
+    input {
+      width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 6px;
+      border: 1px solid rgba(255,255,255,.12); background: #12141a; color: #e8eaed;
+      font: 400 13px/1.4 Inter, sans-serif;
+    }
+    input:focus { outline: 1px solid #6d7ce8; border-color: #6d7ce8; }
+    .error { margin: 0 0 10px; font-size: 12px; color: #f87171; min-height: 1.2em; }
+    button {
+      width: 100%; background: #6d7ce8; color: #fff; border: none; border-radius: 6px;
+      padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; margin-top: 4px;
+    }
+    button:hover { filter: brightness(1.08); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Initialize repository</h1>
+    <p class="lead">${folderName ? `Folder <code>${folderName}</code> ` : ''}is not a Git repo yet. Configure commit author identity (repo-local only), then initialize.</p>
+    <div class="field">
+      <label for="gate-author-name">Git 提交者姓名</label>
+      <input type="text" id="gate-author-name" placeholder="例如：张三" autocomplete="name">
+    </div>
+    <div class="field">
+      <label for="gate-author-email">Git 提交者邮箱</label>
+      <input type="email" id="gate-author-email" placeholder="例如：you@example.com" autocomplete="email">
+    </div>
+    <p class="error" id="gate-error"></p>
+    <button type="button" id="gate-btn">Initialize Git</button>
+  </div>
+  <script>
+    const vscode = acquireVsCodeApi();
+    document.getElementById('gate-btn').onclick = () => {
+      const name = document.getElementById('gate-author-name').value.trim();
+      const email = document.getElementById('gate-author-email').value.trim();
+      const err = document.getElementById('gate-error');
+      if (!name) {
+        if (err) err.textContent = '请填写 Git 提交者姓名';
+        document.getElementById('gate-author-name').focus();
+        return;
+      }
+      if (!email) {
+        if (err) err.textContent = '请填写 Git 提交者邮箱';
+        document.getElementById('gate-author-email').focus();
+        return;
+      }
+      if (err) err.textContent = '';
+      vscode.postMessage({ type: 'gateGitInit', authorName: name, authorEmail: email });
+    };
   </script>
 </body>
 </html>`;
@@ -310,9 +376,14 @@ export function buildTimelineHtml(
     }
     .commit-prompt__input:focus { outline: 1px solid #6d7ce8; border-color: #6d7ce8; }
     .commit-prompt__btn {
-      width: 100%; padding: 10px 16px; border: none; border-radius: 6px;
+      flex: 1; padding: 10px 16px; border: none; border-radius: 6px;
       background: #6d7ce8; color: #fff; font: 600 13px Inter, sans-serif; cursor: pointer;
     }
+    .commit-prompt__btn--ghost {
+      background: transparent; border: 1px solid rgba(255,255,255,.14); color: #c4cad6;
+    }
+    .commit-prompt__btn--ghost:not(:disabled):hover { background: rgba(255,255,255,.06); color: #fff; filter: none; }
+    .commit-prompt__row { display: flex; gap: 8px; margin-top: 4px; }
     .commit-prompt__btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .commit-prompt__btn:not(:disabled):hover { filter: brightness(1.08); }
     .commit-prompt__error { margin: 0 0 10px; font-size: 12px; color: #f87171; min-height: 1.2em; }
@@ -345,6 +416,25 @@ export function buildTimelineHtml(
       font-weight: 600;
     }
     .plugin-bar__btn--record:hover { background: rgba(109, 124, 232, .28); color: #fff; }
+    .hw-commit-pager {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: #9aa3b2;
+    }
+    .hw-commit-pager[hidden] { display: none !important; }
+    .hw-commit-pager__label {
+      font: 500 11px/1.3 Inter, system-ui, sans-serif;
+      color: #c4cad6;
+      padding: 0 4px;
+      max-width: 280px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hw-commit-pager .plugin-bar__btn { margin-left: 0; padding: 2px 8px; }
+    .hw-commit-pager .plugin-bar__btn:disabled { opacity: 0.4; cursor: default; }
     body.hw-plugin .hw-boundary .plugin-bar__btn { margin-left: 0; }
     .hw-whip-btn {
       display: inline-flex; align-items: center; justify-content: center;
@@ -491,6 +581,12 @@ export function buildTimelineHtml(
       <span id="plugin-remote-label" class="git-warn">未连接 remote</span>
     </span>
     <span class="plugin-bar__sep">·</span>
+    <span class="hw-commit-pager" id="hw-commit-pager" hidden>
+      <button type="button" class="plugin-bar__btn" id="btn-commit-page-newer" title="上一页（更旧，C 列号更小）">上一页</button>
+      <span class="hw-commit-pager__label" id="commit-page-label">第 1/1 页</span>
+      <button type="button" class="plugin-bar__btn" id="btn-commit-page-older" title="下一页（更新，C 列连续递增）">下一页</button>
+    </span>
+    <span class="plugin-bar__sep">·</span>
     <span class="plugin-guard" id="plugin-guard">
       <span class="plugin-guard__arm-wrap plugin-guard__arm-wrap--on" id="guard-arm-wrap">
         <span class="plugin-guard__lamp" id="guard-arm-lamp" role="img" aria-label="守门已激活"></span>
@@ -575,10 +671,6 @@ export function buildTimelineHtml(
   </main>
   </div>
   <div class="toast toast--error" id="parse-error" hidden></div>
-  <div class="toast toast--warn toast--pager" id="large-data-warn" hidden>
-    <span id="large-warn-text"></span>
-    <button type="button" class="btn btn--compact" id="btn-load-more-commits" hidden>+100</button>
-  </div>
   <aside class="constraint-panel" id="link-panel" hidden>
     <p class="constraint-panel__label">边界约束</p>
     <pre class="constraint-panel__text" id="link-constraint-text"></pre>
@@ -606,13 +698,38 @@ export function buildTimelineHtml(
   <div class="commit-prompt" id="commit-prompt" hidden>
     <div class="commit-prompt__card">
       <h2 class="commit-prompt__title" id="commit-title">Create commit</h2>
-      <p class="commit-prompt__desc" id="commit-desc">Enter a commit message. Horsewhip runs <code>git add -A</code> and commits. If git author identity is missing, configure it once in this repository.</p>
+      <p class="commit-prompt__desc" id="commit-desc">Enter a commit message. Horsewhip runs <code>git add -A</code> and commits.</p>
       <p class="commit-prompt__error" id="commit-error"></p>
       <div class="commit-prompt__field">
         <label class="commit-prompt__label" for="commit-message">Commit message</label>
         <input type="text" class="commit-prompt__input" id="commit-message" placeholder="e.g. initial commit" autocomplete="off">
       </div>
-      <button type="button" class="commit-prompt__btn" id="btn-commit">Commit</button>
+      <div class="commit-prompt__row">
+        <button type="button" class="commit-prompt__btn commit-prompt__btn--ghost" id="btn-commit-cancel">Cancel</button>
+        <button type="button" class="commit-prompt__btn" id="btn-commit">Commit</button>
+      </div>
+    </div>
+  </div>
+  <div class="remote-wizard" id="repo-init-wizard" hidden>
+    <div class="remote-wizard__card">
+      <div class="remote-wizard__panel">
+        <h2 class="remote-wizard__title">初始化 Git 仓库</h2>
+        <p class="commit-prompt__desc" id="init-author-desc" style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#9aa3b2">
+          配置提交者身份，仅写入本仓库 <code>.git/config</code>，便于软著与归属核对。
+        </p>
+        <div class="remote-wizard__field">
+          <label class="remote-wizard__label" for="init-author-name">姓名</label>
+          <input type="text" class="remote-wizard__input" id="init-author-name" placeholder="例如：张三" autocomplete="name">
+        </div>
+        <div class="remote-wizard__field">
+          <label class="remote-wizard__label" for="init-author-email">邮箱</label>
+          <input type="email" class="remote-wizard__input" id="init-author-email" placeholder="例如：you@example.com" autocomplete="email">
+        </div>
+        <p class="remote-wizard__error" id="init-author-error"></p>
+        <div class="remote-wizard__row">
+          <button type="button" class="remote-wizard__btn" id="init-author-save">继续</button>
+        </div>
+      </div>
     </div>
   </div>
   <div class="remote-wizard" id="ignore-manager" hidden>

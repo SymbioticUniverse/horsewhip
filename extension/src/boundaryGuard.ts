@@ -4,7 +4,7 @@ import { boundaryNotesHintForPrompt } from './boundaryNotes';
 
 export const ROOT_BUCKET = '__root__';
 
-export type LockMode = 'pasture' | 'full';
+export type LockMode = 'pasture' | 'full' | 'denyback';
 
 export type BoundaryGuardResult = {
   hasBoundary: boolean;
@@ -17,9 +17,15 @@ export type BoundaryGuardResult = {
 
 export type BoundaryGuardRecord = {
   allowed?: string[];
+  denied?: string[];
   locked?: boolean;
   lockMode?: LockMode;
+  mode?: 'pasture' | 'append-only';
 };
+
+export function isDenybackLock(rec: BoundaryGuardRecord | null | undefined): boolean {
+  return Boolean(rec?.locked) && rec?.lockMode === 'denyback';
+}
 
 export function isDecoupleFullLock(rec: BoundaryGuardRecord | null | undefined): boolean {
   return Boolean(rec?.locked) && rec?.lockMode === 'full';
@@ -35,6 +41,7 @@ export function isFullWorkspaceLock(rec: BoundaryGuardRecord | null | undefined)
 
 export function isAllowlistArmed(rec: BoundaryGuardRecord | null | undefined): boolean {
   if (!rec?.locked) return false;
+  if (isDenybackLock(rec)) return (rec.denied?.length ?? 0) > 0;
   if (isDecoupleFullLock(rec)) return true;
   return (rec.allowed?.length ?? 0) > 0;
 }
@@ -100,12 +107,39 @@ export function computeBoundaryGuard(allowlist: string[], actual: string[]): Bou
   };
 }
 
+/** lkback 反向锁: only paths in `denied` are overreach when changed. */
+export function computeDenybackGuard(
+  denied: string[],
+  actual: string[],
+): BoundaryGuardResult {
+  const blocked = [...new Set(denied.map(normalizeRelPath).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const changed = [...new Set(actual.map(normalizeRelPath).filter(Boolean))]
+    .filter((f) => !isGuardIgnoredPath(f))
+    .sort((a, b) => a.localeCompare(b));
+  const overreach = blocked.length
+    ? changed.filter((f) => pathIsUnderAllowlist(f, blocked))
+    : [];
+  return {
+    hasBoundary: blocked.length > 0,
+    allowed: blocked,
+    actual: changed,
+    overreach,
+    ok: overreach.length === 0,
+    lockMode: 'denyback',
+  };
+}
+
 /** 解耦架构 full lock: tracked files read-only; untracked (new) files OK; `allowed` = unlocked exceptions. */
 export async function computeBoundaryGuardForRecord(
   rec: BoundaryGuardRecord | null,
   actual: string[],
   isTracked: (rel: string) => Promise<boolean>,
 ): Promise<BoundaryGuardResult> {
+  if (rec && isDenybackLock(rec)) {
+    return computeDenybackGuard(rec.denied ?? [], actual);
+  }
   if (!rec || !isFullWorkspaceLock(rec)) {
     return computeBoundaryGuard(rec?.allowed ?? [], actual);
   }
@@ -166,8 +200,22 @@ export function buildEditBlockedPrompt(file: string, allowed: string[]): string 
 export function buildWriteBlockedPrompt(
   file: string,
   allowed: string[],
-  reason: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked',
+  reason: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked' | 'denied-path',
 ): string {
+  if (reason === 'denied-path') {
+    const denyText = allowed.map(formatAllowLabel).join(', ');
+    return `【horsewhip · lkback 反向锁 · 写盘被拦 · 已自动还原】
+路径：${file}
+原因：该文件在 **禁止修改** 列表内（/horsewhip-lkback）。
+禁止修改：${denyText}
+其余文件可自由编辑。
+
+若必须修改此文件，向用户确认后调用 horsewhip_remove_denied({ path: "${file}", grantedBy: "user" })，然后重写。
+
+禁止：未经用户同意再次写入、git commit --no-verify。
+
+${boundaryNotesHintForPrompt()}`;
+  }
   if (reason === 'full-lock-tracked') {
     return `【horsewhip · 解耦架构 · 写盘被拦 · 已自动还原】
 路径：${file}

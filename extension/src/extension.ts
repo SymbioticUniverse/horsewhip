@@ -10,6 +10,7 @@ import {
   installHorsewhipPreCommitHook,
   isHorsewhipPreCommitHookInstalled,
 } from './boundaryGitHook';
+import { registerGlobalUnlockCommand } from './boundaryGlobalUnlock';
 import { bootstrapAgentSetupChecks } from './agentSetup';
 import { registerAgentSetupUi, refreshAgentSetupStatus } from './agentSetupUi';
 import { HorsewhipLauncherProvider } from './horsewhipLauncher';
@@ -47,6 +48,7 @@ async function bootstrapGuardForWorkspace(
 
 export function activate(context: vscode.ExtensionContext): void {
   registerBoundaryGuard(context);
+  registerGlobalUnlockCommand(context);
   registerGuardRecordPanel(context);
   registerBoundaryMcpBridge(context);
   registerAgentSetupUi(context);

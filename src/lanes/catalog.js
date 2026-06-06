@@ -457,6 +457,20 @@ function buildLaneCatalog(parsed) {
   };
 }
 
+/** Lane tree + expand state + commit window — unchanged ⇒ incremental refresh OK. */
+function computeRenderTopologyKey() {
+  const parsed = hw.state.parsed;
+  if (!parsed) return '';
+  const allFiles = hw.getLaneSourceFiles(parsed);
+  const baseLanes = hw.collectVisibleLanes(allFiles);
+  const withBranches = hw.insertBranchLanes(baseLanes, parsed.branchSegments || []);
+  const paths = withBranches
+    .map((l) => `${l.type}:${l.path}:${l.isBranchLane ? 1 : 0}`)
+    .join('|');
+  const expanded = [...hw.state.expandedPaths].sort().join('|');
+  return `${paths}\n${expanded}\n${hw.state.commitPageIndex}`;
+}
+
 Object.assign(hw, {
   insertBranchLanes,
   wrapHue,
@@ -490,4 +504,5 @@ Object.assign(hw, {
   hashBit,
   pickHubLane,
   buildLaneCatalog,
+  computeRenderTopologyKey,
 });

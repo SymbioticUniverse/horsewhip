@@ -36,7 +36,10 @@ export type PersistedAllowlist = {
   tiers?: { strict: string[]; warn: string[] };
   autoMode?: boolean;
   /** `full` = 解耦架构：全部已跟踪文件只读，仅新建 + expand 解锁 */
-  lockMode?: 'pasture' | 'full';
+  /** `denyback` = 反向锁（lkback）：`denied` 内只读，其余可改 */
+  lockMode?: 'pasture' | 'full' | 'denyback';
+  /** lkback 禁止修改的路径 */
+  denied?: string[];
   /** ISO timestamp when full lock was armed */
   frozenAt?: string;
   mode?: 'pasture' | 'append-only';
@@ -105,14 +108,15 @@ export type BoundarySyncRecord = {
   at: string;
   source: 'mcp' | 'extension';
   action: BoundarySyncAction;
-  lockMode: 'pasture' | 'full';
+  lockMode: 'pasture' | 'full' | 'denyback';
   mode: 'pasture' | 'append-only';
   locked: boolean;
   allowed: string[];
+  denied?: string[];
   clearEditBlocked?: boolean;
   retryWrite?: boolean;
   blockedPath?: string;
-  blockedReason?: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked';
+  blockedReason?: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked' | 'denied-path';
 };
 
 export async function writeMcpSignal(
@@ -248,7 +252,8 @@ export async function persistAllowlistToDisk(
 export function isMcpDiskLock(rec: PersistedAllowlist | null | undefined): boolean {
   if (!rec?.locked) return false;
   if (rec.lockMode === 'full' && rec.lockSource === 'mcp') return true;
-  if (!(rec.allowed?.length ?? 0)) return false;
+  if (rec.lockMode === 'denyback' && rec.lockSource === 'mcp') return true;
+  if (!(rec.allowed?.length ?? 0) && !(rec.denied?.length ?? 0)) return false;
   if (rec.lockSource === 'mcp') return true;
   // MCP writes paths-only; graph whip-lock always has targets[]
   return !(rec.targets?.length ?? 0);
@@ -263,7 +268,7 @@ export function isMcpAgentPanelReadOnly(rec: PersistedAllowlist | null | undefin
 export async function releaseMcpAgentSession(workspaceRoot: string): Promise<void> {
   const rec = await readAllowlistRecord(workspaceRoot);
   if (!rec?.locked) return;
-  if (rec.lockMode !== 'full' && !(rec.allowed?.length ?? 0)) return;
+  if (rec.lockMode !== 'full' && rec.lockMode !== 'denyback' && !(rec.allowed?.length ?? 0)) return;
   const file = allowlistFilePath(workspaceRoot);
   const payload: PersistedAllowlist = {
     ...rec,

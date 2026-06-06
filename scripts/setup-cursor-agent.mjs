@@ -21,9 +21,15 @@ const MCP_ENTRY = path.join(MCP_DIR, 'dist', 'index.js');
 const SKILL_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip');
 const SKILL_LOCK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip-lock');
 const SKILL_LOCK_AUTO_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip-lock-auto');
+const SKILL_AUTO_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip-auto');
+const SKILL_LKBACK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip-lkback');
+const SKILL_UNLOCK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'skills', 'horsewhip-unlock');
 const COMMAND_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip.md');
 const COMMAND_LOCK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip-lock.md');
 const COMMAND_LOCK_AUTO_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip-lock-auto.md');
+const COMMAND_AUTO_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip-auto.md');
+const COMMAND_LKBACK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip-lkback.md');
+const COMMAND_UNLOCK_SRC = path.join(HORSEWHIP_ROOT, 'agent', 'commands', 'horsewhip-unlock.md');
 
 function usage() {
   console.log(`
@@ -44,7 +50,7 @@ Options:
 
 Writes:
   .cursor/mcp.json     — Cursor / Vibecode (${workspaceFolder})
-  .mcp.json            — Claude Code (${CLAUDE_PROJECT_DIR}, alwaysLoad)
+  .mcp.json            — Chitu / Claude Code (${CHITU_PROJECT_DIR}, alwaysLoad)
   .cursor/skills/…     — Cursor skills
   .claude/skills/…     — Claude Code skills
   .cursor/commands/horsewhip.md — Cursor /horsewhip slash command
@@ -141,30 +147,51 @@ function linkDecoupleSkills(project, skillSrc, copySkill) {
   linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip-lock'), skillSrc, copySkill);
 }
 
-function linkAutoSkills(project, skillSrc, copySkill) {
+function linkLockAutoSkills(project, skillSrc, copySkill) {
   linkSkillAt(path.join(project, '.cursor', 'skills', 'horsewhip-lock-auto'), skillSrc, copySkill);
   linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip-lock-auto'), skillSrc, copySkill);
 }
 
-function copySlashCommands(project, commandSrc, commandLockSrc, commandLockAutoSrc) {
-  if (fs.existsSync(commandSrc)) {
-    const destDir = path.join(project, '.cursor', 'commands');
+function linkHorsewhipAutoSkills(project, skillSrc, copySkill) {
+  linkSkillAt(path.join(project, '.cursor', 'skills', 'horsewhip-auto'), skillSrc, copySkill);
+  linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip-auto'), skillSrc, copySkill);
+}
+
+function linkLkbackSkills(project, skillSrc, copySkill) {
+  linkSkillAt(path.join(project, '.cursor', 'skills', 'horsewhip-lkback'), skillSrc, copySkill);
+  linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip-lkback'), skillSrc, copySkill);
+}
+
+function linkUnlockSkills(project, skillSrc, copySkill) {
+  linkSkillAt(path.join(project, '.cursor', 'skills', 'horsewhip-unlock'), skillSrc, copySkill);
+  linkSkillAt(path.join(project, '.claude', 'skills', 'horsewhip-unlock'), skillSrc, copySkill);
+}
+
+function writeSlashCommand(project, filename, src) {
+  if (!src || !fs.existsSync(src)) return;
+  for (const sub of ['.cursor/commands', '.claude/commands']) {
+    const destDir = path.join(project, sub);
     fs.mkdirSync(destDir, { recursive: true });
-    fs.copyFileSync(commandSrc, path.join(destDir, 'horsewhip.md'));
-    console.log('→ Wrote', path.join(destDir, 'horsewhip.md'));
+    fs.copyFileSync(src, path.join(destDir, filename));
+    console.log('→ Wrote', path.join(destDir, filename));
   }
-  if (fs.existsSync(commandLockSrc)) {
-    const destDir = path.join(project, '.cursor', 'commands');
-    fs.mkdirSync(destDir, { recursive: true });
-    fs.copyFileSync(commandLockSrc, path.join(destDir, 'horsewhip-lock.md'));
-    console.log('→ Wrote', path.join(destDir, 'horsewhip-lock.md'));
-  }
-  if (fs.existsSync(commandLockAutoSrc)) {
-    const destDir = path.join(project, '.cursor', 'commands');
-    fs.mkdirSync(destDir, { recursive: true });
-    fs.copyFileSync(commandLockAutoSrc, path.join(destDir, 'horsewhip-lock-auto.md'));
-    console.log('→ Wrote', path.join(destDir, 'horsewhip-lock-auto.md'));
-  }
+}
+
+function copySlashCommands(
+  project,
+  commandSrc,
+  commandLockSrc,
+  commandLockAutoSrc,
+  commandAutoSrc,
+  commandLkbackSrc,
+  commandUnlockSrc,
+) {
+  writeSlashCommand(project, 'horsewhip.md', commandSrc);
+  writeSlashCommand(project, 'horsewhip-lock.md', commandLockSrc);
+  writeSlashCommand(project, 'horsewhip-lock-auto.md', commandLockAutoSrc);
+  writeSlashCommand(project, 'horsewhip-auto.md', commandAutoSrc);
+  writeSlashCommand(project, 'horsewhip-lkback.md', commandLkbackSrc);
+  writeSlashCommand(project, 'horsewhip-unlock.md', commandUnlockSrc);
 }
 
 function readJsonSafe(file) {
@@ -244,18 +271,30 @@ function main() {
   let skillSrc = SKILL_SRC;
   let skillLockSrc = SKILL_LOCK_SRC;
   let skillLockAutoSrc = SKILL_LOCK_AUTO_SRC;
+  let skillAutoSrc = SKILL_AUTO_SRC;
+  let skillLkbackSrc = SKILL_LKBACK_SRC;
+  let skillUnlockSrc = SKILL_UNLOCK_SRC;
   let commandSrc = COMMAND_SRC;
   let commandLockSrc = COMMAND_LOCK_SRC;
   let commandLockAutoSrc = COMMAND_LOCK_AUTO_SRC;
+  let commandAutoSrc = COMMAND_AUTO_SRC;
+  let commandLkbackSrc = COMMAND_LKBACK_SRC;
+  let commandUnlockSrc = COMMAND_UNLOCK_SRC;
 
   if (extensionRoot) {
     mcpEntry = path.join(extensionRoot, 'media', 'mcp', 'dist', 'index.js');
     skillSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip');
     skillLockSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip-lock');
     skillLockAutoSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip-lock-auto');
+    skillAutoSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip-auto');
+    skillLkbackSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip-lkback');
+    skillUnlockSrc = path.join(extensionRoot, 'media', 'skills', 'horsewhip-unlock');
     commandSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip.md');
     commandLockSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip-lock.md');
     commandLockAutoSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip-lock-auto.md');
+    commandAutoSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip-auto.md');
+    commandLkbackSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip-lkback.md');
+    commandUnlockSrc = path.join(extensionRoot, 'media', 'commands', 'horsewhip-unlock.md');
     if (!fs.existsSync(mcpEntry)) {
       console.error('Bundled MCP missing. Run: npm run build:extension');
       console.error('Expected:', mcpEntry);
@@ -285,9 +324,26 @@ function main() {
     linkDecoupleSkills(project, skillLockSrc, opts.copySkill || Boolean(extensionRoot));
   }
   if (fs.existsSync(skillLockAutoSrc)) {
-    linkAutoSkills(project, skillLockAutoSrc, opts.copySkill || Boolean(extensionRoot));
+    linkLockAutoSkills(project, skillLockAutoSrc, opts.copySkill || Boolean(extensionRoot));
   }
-  copySlashCommands(project, commandSrc, commandLockSrc, commandLockAutoSrc);
+  if (fs.existsSync(skillAutoSrc)) {
+    linkHorsewhipAutoSkills(project, skillAutoSrc, opts.copySkill || Boolean(extensionRoot));
+  }
+  if (fs.existsSync(skillLkbackSrc)) {
+    linkLkbackSkills(project, skillLkbackSrc, opts.copySkill || Boolean(extensionRoot));
+  }
+  if (fs.existsSync(skillUnlockSrc)) {
+    linkUnlockSkills(project, skillUnlockSrc, opts.copySkill || Boolean(extensionRoot));
+  }
+  copySlashCommands(
+    project,
+    commandSrc,
+    commandLockSrc,
+    commandLockAutoSrc,
+    commandAutoSrc,
+    commandLkbackSrc,
+    commandUnlockSrc,
+  );
 
   const cursorServer = horsewhipServerConfig(opts, mcpEntry, {
     workspaceEnv: '${workspaceFolder}',
@@ -295,7 +351,7 @@ function main() {
     repo,
   });
   const claudeServer = horsewhipServerConfig(opts, mcpEntry, {
-    workspaceEnv: '${CLAUDE_PROJECT_DIR}',
+    workspaceEnv: '${CHITU_PROJECT_DIR}',
     alwaysLoad: true,
     extensionRoot,
     repo,

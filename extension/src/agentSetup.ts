@@ -28,7 +28,10 @@ export type AgentSetupFileCheck = {
 export type AgentSetupCheck = {
   ok: boolean;
   issues: AgentSetupIssue[];
+  /** 插件 stamp（.git/horsewhip/agent-setup.json）诊断 */
   files: AgentSetupFileCheck[];
+  /** Cursor / Claude 项目配置（可选，仅提示，不影响 ok） */
+  externalFiles?: AgentSetupFileCheck[];
   expectedEntry: string;
   expectedVersion: string;
   expectedHash?: string;
@@ -43,6 +46,20 @@ export type AgentSetupStamp = {
   mcpEntry: string;
   configuredAt: string;
   by: 'horsewhip-extension';
+};
+
+export type BundledAgentPointer = {
+  extensionRoot: string;
+  extensionVersion: string;
+  mcpEntry: string;
+  skillDir: string;
+  slashCommand: string;
+  externalSetupCommand: string;
+  onboardingDoc: string;
+  vscodeCommand: string;
+  updatedAt: string;
+  userPrompt: string;
+  userPromptCli: string;
 };
 
 type BundledMcpManifest = {
@@ -93,52 +110,46 @@ function envFromConfig(config: JsonRecord): JsonRecord {
   return env && typeof env === 'object' ? (env as JsonRecord) : {};
 }
 
-function writeMcpConfig(targetFile: string, serverConfig: JsonRecord): void {
-  const dir = path.dirname(targetFile);
-  fs.mkdirSync(dir, { recursive: true });
-  const existing = readJsonSafe(targetFile);
-  const mcpServers =
-    existing.mcpServers && typeof existing.mcpServers === 'object'
-      ? (existing.mcpServers as JsonRecord)
-      : {};
-  mcpServers.horsewhip = serverConfig;
-  fs.writeFileSync(targetFile, `${JSON.stringify({ ...existing, mcpServers }, null, 2)}\n`, 'utf8');
-}
-
-function horsewhipServerConfig(
-  mcpEntry: string,
-  workspaceEnv: string,
+function issuesFromStamp(
+  stamp: AgentSetupStamp | null,
+  expectedEntry: string,
   extensionVersion: string,
-  mcpHash: string | undefined,
-  alwaysLoad = false,
-): JsonRecord {
-  const env: JsonRecord = {
-    HORSEWHIP_WORKSPACE: workspaceEnv,
-    HORSEWHIP_MCP_VERSION: extensionVersion,
-  };
-  if (mcpHash) env.HORSEWHIP_MCP_HASH = mcpHash;
-
-  const base: JsonRecord = {
-    command: 'node',
-    args: [mcpEntry],
-    env,
-  };
-  if (alwaysLoad) base.alwaysLoad = true;
-  return base;
-}
-
-async function copyDirRecursive(src: string, dest: string): Promise<void> {
-  await fs.promises.mkdir(dest, { recursive: true });
-  const entries = await fs.promises.readdir(src, { withFileTypes: true });
-  for (const ent of entries) {
-    const from = path.join(src, ent.name);
-    const to = path.join(dest, ent.name);
-    if (ent.isDirectory()) {
-      await copyDirRecursive(from, to);
-    } else {
-      await fs.promises.copyFile(from, to);
+  expectedHash: string | undefined,
+): AgentSetupIssue[] {
+  if (!stamp) return ['not_configured'];
+  const issues: AgentSetupIssue[] = [];
+  if (stamp.extensionVersion !== extensionVersion) issues.push('stale_version');
+  if (!stamp.mcpEntry || !fs.existsSync(stamp.mcpEntry)) {
+    issues.push('missing_entry');
+  } else if (normalizePath(stamp.mcpEntry) !== normalizePath(expectedEntry)) {
+    issues.push('stale_path');
+  }
+  if (expectedHash) {
+    if (stamp.mcpHash && stamp.mcpHash !== expectedHash) {
+      issues.push('stale_hash');
+    } else if (!stamp.mcpHash && stamp.mcpEntry && fs.existsSync(stamp.mcpEntry)) {
+      const onDisk = hashFileSync(stamp.mcpEntry);
+      if (onDisk && onDisk !== expectedHash) issues.push('stale_hash');
     }
   }
+  return issues;
+}
+
+function stampFileCheck(
+  workspaceRoot: string,
+  stamp: AgentSetupStamp | null,
+  issues: AgentSetupIssue[],
+): AgentSetupFileCheck {
+  const file = agentSetupStampPath(workspaceRoot);
+  return {
+    label: '插件元数据',
+    file,
+    ok: issues.length === 0,
+    issues,
+    configuredEntry: stamp?.mcpEntry,
+    configuredVersion: stamp?.extensionVersion,
+    configuredHash: stamp?.mcpHash,
+  };
 }
 
 export function bundledMcpEntry(extensionUri: vscode.Uri): string {
@@ -153,47 +164,33 @@ export function bundledSlashCommandPath(extensionUri: vscode.Uri): string {
   return path.join(extensionUri.fsPath, 'media', 'commands', 'horsewhip.md');
 }
 
-export function bundledSetupScriptPath(extensionUri: vscode.Uri): string {
-  return path.join(extensionUri.fsPath, 'media', 'setup-agent-from-bundle.mjs');
-}
-
 export function bundledOnboardingDocPath(extensionUri: vscode.Uri): string {
   return path.join(extensionUri.fsPath, 'media', 'agent-onboarding.md');
 }
 
-export type BundledAgentPointer = {
-  extensionRoot: string;
-  extensionVersion: string;
-  mcpEntry: string;
-  skillDir: string;
-  slashCommand: string;
-  setupScript: string;
-  onboardingDoc: string;
-  vscodeCommand: string;
-  updatedAt: string;
-  /** 复制给 AI：走 VS Code 命令（推荐） */
-  userPrompt: string;
-  /** 复制给 AI：走 node 脚本（终端 Agent） */
-  userPromptCli: string;
-};
+function externalSetupCommand(extensionRoot: string, project = '.'): string {
+  return `npm run setup:agent -- --project ${project} --from-extension "${extensionRoot}"`;
+}
 
 export function buildBundledAgentPointer(
   extensionUri: vscode.Uri,
   extensionVersion: string,
 ): BundledAgentPointer {
   const root = extensionUri.fsPath;
-  const setupScript = bundledSetupScriptPath(extensionUri);
+  const extSetup = externalSetupCommand(root);
   const userPrompt =
-    '我已在 VS Code/Cursor 安装 Horsewhip 插件。请在本项目执行 VS Code 命令「Horsewhip: 配置 Agent（MCP + Skill）」（命令 ID: horsewhip.setupAgent），完成后提醒我重载窗口并在 MCP 设置里启用 horsewhip。改代码前请用 /horsewhip、/horsewhip-lock、/horsewhip-lock-auto 或 /horsewhip-auto。';
+    '我已在 VS Code/Cursor 安装 Horsewhip 插件。请在本项目执行 VS Code 命令「Horsewhip: 配置 Agent」（horsewhip.setupAgent），插件会写入 .git/horsewhip/ 与赤兔 .mcp.json（alwaysLoad）。若用 Cursor 还需 Skill/斜杠命令，在 horsewhip 源码仓运行：' +
+    extSetup +
+    '。完成后提醒我重载窗口；改代码前请用 /horsewhip、/horsewhip-lock、/horsewhip-lkback 等；全局解锁用 /horsewhip-unlock 或 VS Code「全局解锁」。';
   const userPromptCli =
-    `请从 Horsewhip 插件内嵌包配置 Agent：读取 .git/horsewhip/bundled-agent.json，对当前 Git 项目运行 node "${setupScript}" --project . ，然后提醒我重载窗口并用 /horsewhip 或 /horsewhip-auto 开始任务。`;
+    `Horsewhip 插件会写 .git/horsewhip/ 与 .mcp.json。请先读 .git/horsewhip/bundled-agent.json，执行 horsewhip.setupAgent；Cursor Skill 可选：${extSetup}，然后提醒我重载窗口。`;
   return {
     extensionRoot: root,
     extensionVersion,
     mcpEntry: bundledMcpEntry(extensionUri),
     skillDir: bundledSkillDir(extensionUri),
     slashCommand: bundledSlashCommandPath(extensionUri),
-    setupScript,
+    externalSetupCommand: extSetup,
     onboardingDoc: bundledOnboardingDocPath(extensionUri),
     vscodeCommand: 'horsewhip.setupAgent',
     updatedAt: new Date().toISOString(),
@@ -221,31 +218,6 @@ export async function writeBundledAgentPointer(
     `${JSON.stringify(buildBundledAgentPointer(extensionUri, extensionVersion), null, 2)}\n`,
     'utf8',
   );
-}
-
-async function copyAgentSlashCommands(
-  extensionUri: vscode.Uri,
-  workspaceRoot: string,
-): Promise<boolean> {
-  const commandDir = path.join(extensionUri.fsPath, 'media', 'commands');
-  const commandFiles = [
-    'horsewhip.md',
-    'horsewhip-lock.md',
-    'horsewhip-lock-auto.md',
-    'horsewhip-auto.md',
-  ];
-  let copied = false;
-  for (const name of commandFiles) {
-    const src = path.join(commandDir, name);
-    if (!fs.existsSync(src)) continue;
-    copied = true;
-    for (const sub of ['.cursor/commands', '.claude/commands']) {
-      const destDir = path.join(workspaceRoot, sub);
-      await fs.promises.mkdir(destDir, { recursive: true });
-      await fs.promises.copyFile(src, path.join(destDir, name));
-    }
-  }
-  return copied;
 }
 
 export function bundledMcpManifestPath(extensionUri: vscode.Uri): string {
@@ -307,6 +279,7 @@ function issuesForServer(
   expectedEntry: string,
   extensionVersion: string,
   expectedHash: string | undefined,
+  options: { requireChitu?: boolean } = {},
 ): AgentSetupIssue[] {
   if (!server) return ['not_configured'];
 
@@ -342,6 +315,12 @@ function issuesForServer(
     }
   }
 
+  if (options.requireChitu) {
+    const ws = env.HORSEWHIP_WORKSPACE;
+    if (ws !== '${CHITU_PROJECT_DIR}') issues.push('config_mismatch');
+    if (server.alwaysLoad !== true) issues.push('config_mismatch');
+  }
+
   return issues;
 }
 
@@ -351,10 +330,17 @@ function checkOneMcpFile(
   expectedEntry: string,
   extensionVersion: string,
   expectedHash: string | undefined,
+  options: { requireChitu?: boolean } = {},
 ): AgentSetupFileCheck {
   const cfg = readJsonSafe(filePath);
   const server = horsewhipServerFromConfig(cfg);
-  const issues = issuesForServer(server, expectedEntry, extensionVersion, expectedHash);
+  const issues = issuesForServer(
+    server,
+    expectedEntry,
+    extensionVersion,
+    expectedHash,
+    options,
+  );
   const env = server ? envFromConfig(server) : {};
   return {
     label,
@@ -369,30 +355,44 @@ function checkOneMcpFile(
   };
 }
 
-function mergeUniqueIssues(files: AgentSetupFileCheck[]): AgentSetupIssue[] {
-  const set = new Set<AgentSetupIssue>();
-  for (const f of files) {
-    for (const issue of f.issues) set.add(issue);
-  }
-  const list = [...set];
-  const allNotConfigured = files.length > 0 && files.every((f) => f.issues.includes('not_configured'));
-  if (allNotConfigured) return ['not_configured'];
-  const someNotConfigured = files.some((f) => f.issues.includes('not_configured'));
-  if (someNotConfigured && !allNotConfigured) {
-    return list.filter((i) => i !== 'not_configured').concat('partial_config');
-  }
-  return list;
+function buildChituMcpServerConfig(
+  mcpEntry: string,
+  extensionVersion: string,
+  mcpHash: string | undefined,
+): JsonRecord {
+  const env: JsonRecord = {
+    HORSEWHIP_WORKSPACE: '${CHITU_PROJECT_DIR}',
+    HORSEWHIP_MCP_VERSION: extensionVersion,
+  };
+  if (mcpHash) env.HORSEWHIP_MCP_HASH = mcpHash;
+  return {
+    command: 'node',
+    args: [mcpEntry],
+    env,
+    alwaysLoad: true,
+  };
 }
 
-function detectConfigMismatch(files: AgentSetupFileCheck[]): boolean {
-  const entries = files
-    .map((f) => f.configuredEntry)
-    .filter((e): e is string => Boolean(e))
-    .map(normalizePath);
-  const versions = files.map((f) => f.configuredVersion).filter((v): v is string => Boolean(v));
-  const uniqueEntries = new Set(entries);
-  const uniqueVersions = new Set(versions);
-  return uniqueEntries.size > 1 || uniqueVersions.size > 1;
+async function writeChituMcpConfig(
+  workspaceRoot: string,
+  mcpEntry: string,
+  extensionVersion: string,
+  mcpHash: string | undefined,
+): Promise<string> {
+  const targetFile = path.join(workspaceRoot, CLAUDE_MCP);
+  await fs.promises.mkdir(path.dirname(targetFile), { recursive: true });
+  const existing = readJsonSafe(targetFile);
+  const mcpServers =
+    existing.mcpServers && typeof existing.mcpServers === 'object'
+      ? (existing.mcpServers as JsonRecord)
+      : {};
+  mcpServers.horsewhip = buildChituMcpServerConfig(mcpEntry, extensionVersion, mcpHash);
+  await fs.promises.writeFile(
+    targetFile,
+    `${JSON.stringify({ ...existing, mcpServers }, null, 2)}\n`,
+    'utf8',
+  );
+  return targetFile;
 }
 
 export function checkAgentSetup(
@@ -413,43 +413,39 @@ export function checkAgentSetup(
 
   const manifest = readBundledMcpManifest(extensionUri);
   const expectedHash = manifest?.mcpDistSha256 ?? hashFileSync(expectedEntry);
+  const stamp = readAgentSetupStamp(workspaceRoot);
+  const stampIssues = issuesFromStamp(stamp, expectedEntry, extensionVersion, expectedHash);
+  const chituMcpCheck = checkOneMcpFile(
+    '赤兔 MCP',
+    path.join(workspaceRoot, CLAUDE_MCP),
+    expectedEntry,
+    extensionVersion,
+    expectedHash,
+    { requireChitu: true },
+  );
+  const issues = [...new Set([...stampIssues, ...chituMcpCheck.issues])];
+  const files = [stampFileCheck(workspaceRoot, stamp, stampIssues), chituMcpCheck];
 
-  const files = [
+  const externalFiles = [
     checkOneMcpFile(
-      'Cursor / Vibecode',
+      'Cursor / Vibecode（可选）',
       path.join(workspaceRoot, CURSOR_MCP),
-      expectedEntry,
-      extensionVersion,
-      expectedHash,
-    ),
-    checkOneMcpFile(
-      'Claude Code',
-      path.join(workspaceRoot, CLAUDE_MCP),
       expectedEntry,
       extensionVersion,
       expectedHash,
     ),
   ];
 
-  let issues = mergeUniqueIssues(files);
-  if (detectConfigMismatch(files)) {
-    issues = [...new Set<AgentSetupIssue>([...issues, 'config_mismatch'])];
-  }
-
-  const stamp = readAgentSetupStamp(workspaceRoot);
-  if (stamp && stamp.extensionVersion !== extensionVersion && !issues.includes('stale_version')) {
-    issues = [...new Set<AgentSetupIssue>([...issues, 'stale_version'])];
-  }
-
   return {
     ok: issues.length === 0,
     issues,
     files,
+    externalFiles,
     expectedEntry,
     expectedVersion: extensionVersion,
     expectedHash,
-    configuredEntry: files.find((f) => f.configuredEntry)?.configuredEntry,
-    configuredHash: files.find((f) => f.configuredHash)?.configuredHash,
+    configuredEntry: stamp?.mcpEntry ?? chituMcpCheck.configuredEntry,
+    configuredHash: stamp?.mcpHash ?? chituMcpCheck.configuredHash,
     stamp,
   };
 }
@@ -483,31 +479,49 @@ export function formatAgentSetupReport(check: AgentSetupCheck): string {
     lines.push('');
   }
 
+  if (check.externalFiles?.length) {
+    lines.push('Cursor Agent 配置（可选，插件不写入，需 npm run setup:agent）：');
+    for (const file of check.externalFiles) {
+      lines.push(`[${file.label}] ${file.file}`);
+      if (file.ok) {
+        lines.push('  ✓ 已配置且与插件一致');
+      } else if (file.issues.includes('not_configured')) {
+        lines.push('  ○ 未配置（可选）');
+      } else {
+        lines.push(`  ! ${file.issues.join(', ')}（建议重新 setup:agent）`);
+        if (file.configuredEntry) lines.push(`    entry: ${file.configuredEntry}`);
+      }
+      lines.push('');
+    }
+  }
+
   if (check.ok) {
-    lines.push('结论: Agent 配置与当前插件一致。');
+    lines.push('结论: 插件元数据与赤兔 MCP 配置与当前版本一致。');
+    const cursorOk = check.externalFiles?.every((f) => f.ok);
+    if (cursorOk) {
+      lines.push('Cursor 项目 MCP 也已对齐。');
+    } else {
+      lines.push(
+        '提示: 若使用 Cursor，可运行 npm run setup:agent -- --from-extension … 写入 .cursor/mcp.json 与 Skill。',
+      );
+    }
   } else {
     lines.push(`结论: ${issueSummary(check.issues, check.expectedVersion)}`);
-    lines.push('修复: 运行「Horsewhip: 配置 Agent（MCP + Skill）」并重载窗口。');
+    lines.push('修复: 运行「配置 Agent」；Cursor Skill/斜杠命令见 npm run setup:agent。');
   }
   return lines.join('\n');
 }
 
 export function issueSummary(issues: AgentSetupIssue[], extensionVersion: string): string {
   if (issues.includes('not_configured')) {
-    return '尚未配置 Horsewhip Agent（MCP + Skill）。';
+    return '尚未配置 Horsewhip Agent（.git/horsewhip/ 或 .mcp.json）。';
   }
   if (issues.includes('missing_bundled')) {
     return '扩展包内缺少 MCP，请重新安装 Horsewhip 插件。';
   }
   const parts: string[] = [];
-  if (issues.includes('partial_config')) {
-    parts.push('仅部分 MCP 配置文件存在（需同时有 .cursor/mcp.json 与 .mcp.json）');
-  }
-  if (issues.includes('config_mismatch')) {
-    parts.push('Cursor 与 Claude 的 horsewhip MCP 配置不一致');
-  }
   if (issues.includes('stale_version')) {
-    parts.push(`MCP 配置版本与插件 ${extensionVersion} 不一致`);
+    parts.push(`Agent 配置版本与当前 ${extensionVersion} 不一致`);
   }
   if (issues.includes('stale_path')) {
     parts.push('MCP 路径未指向当前插件内嵌目录');
@@ -515,10 +529,13 @@ export function issueSummary(issues: AgentSetupIssue[], extensionVersion: string
   if (issues.includes('missing_entry')) {
     parts.push('MCP 入口文件不存在或配置无效');
   }
+  if (issues.includes('config_mismatch')) {
+    parts.push('赤兔 .mcp.json 缺少 alwaysLoad 或 CHITU_PROJECT_DIR 工作区变量');
+  }
   if (issues.includes('stale_hash')) {
     parts.push('MCP 产物哈希与插件内嵌版本不匹配');
   }
-  return `${parts.join('；')}。请重新运行「配置 Agent」并 reload 窗口。`;
+  return `${parts.join('；')}。请运行「配置 Agent」；Cursor Skill 请用 npm run setup:agent。`;
 }
 
 function dismissalKey(workspaceRoot: string, issue: AgentSetupIssue): string {
@@ -579,11 +596,6 @@ export async function pickGitWorkspaceRoot(
   return pick?.root;
 }
 
-function skillExists(workspaceRoot: string, agent: 'cursor' | 'claude'): boolean {
-  const sub = agent === 'cursor' ? '.cursor/skills/horsewhip/SKILL.md' : '.claude/skills/horsewhip/SKILL.md';
-  return fs.existsSync(path.join(workspaceRoot, sub));
-}
-
 export async function setupAgentInWorkspace(
   extensionUri: vscode.Uri,
   workspaceRoot: string,
@@ -599,81 +611,36 @@ export async function setupAgentInWorkspace(
     };
   }
 
-  const skillSrc = bundledSkillDir(extensionUri);
-  if (!fs.existsSync(skillSrc)) {
-    return {
-      ok: false,
-      message: '扩展包内未找到 Skill（请更新 Horsewhip 插件）。',
-    };
-  }
-
   if (!fs.existsSync(path.join(workspaceRoot, '.git')) && options.confirmNonGit !== false) {
     return { ok: false, message: '已取消：当前文件夹不是 Git 仓库。' };
   }
 
   const manifest = readBundledMcpManifest(extensionUri);
   const mcpHash = manifest?.mcpDistSha256 ?? hashFileSync(mcpEntry);
+  const extSetup = externalSetupCommand(extensionUri.fsPath, workspaceRoot);
 
-  const cursorServer = horsewhipServerConfig(
-    mcpEntry,
-    '${workspaceFolder}',
-    extensionVersion,
-    mcpHash,
-  );
-  const claudeServer = horsewhipServerConfig(
-    mcpEntry,
-    '${CLAUDE_PROJECT_DIR}',
-    extensionVersion,
-    mcpHash,
-    true,
-  );
-
-  writeMcpConfig(path.join(workspaceRoot, CURSOR_MCP), cursorServer);
-  writeMcpConfig(path.join(workspaceRoot, CLAUDE_MCP), claudeServer);
-
-  await copyDirRecursive(skillSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip'));
-  await copyDirRecursive(skillSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip'));
-  const skillAutoSrc = path.join(extensionUri.fsPath, 'media', 'skills', 'horsewhip-auto');
-  if (fs.existsSync(skillAutoSrc)) {
-    await copyDirRecursive(skillAutoSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip-auto'));
-    await copyDirRecursive(skillAutoSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip-auto'));
-  }
-  const skillLockSrc = path.join(extensionUri.fsPath, 'media', 'skills', 'horsewhip-lock');
-  if (fs.existsSync(skillLockSrc)) {
-    await copyDirRecursive(skillLockSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip-lock'));
-    await copyDirRecursive(skillLockSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip-lock'));
-  }
-  const skillLockAutoSrc = path.join(extensionUri.fsPath, 'media', 'skills', 'horsewhip-lock-auto');
-  if (fs.existsSync(skillLockAutoSrc)) {
-    await copyDirRecursive(skillLockAutoSrc, path.join(workspaceRoot, '.cursor', 'skills', 'horsewhip-lock-auto'));
-    await copyDirRecursive(skillLockAutoSrc, path.join(workspaceRoot, '.claude', 'skills', 'horsewhip-lock-auto'));
-  }
-  const hasSlashCommand = await copyAgentSlashCommands(extensionUri, workspaceRoot);
   await writeBundledAgentPointer(extensionUri, workspaceRoot, extensionVersion);
   await writeAgentSetupStamp(workspaceRoot, extensionVersion, mcpEntry, mcpHash);
-
-  const skillNote =
-    skillExists(workspaceRoot, 'cursor') && skillExists(workspaceRoot, 'claude')
-      ? 'Skill 已复制到 .cursor/skills 与 .claude/skills。'
-      : 'Skill 复制可能不完整，请检查 skills 目录。';
-  const slashNote = hasSlashCommand
-    ? '斜杠命令已写入 .cursor/commands 与 .claude/commands（/horsewhip, /horsewhip-lock, /horsewhip-lock-auto, /horsewhip-auto）。'
-    : '';
+  const chituMcpFile = await writeChituMcpConfig(
+    workspaceRoot,
+    mcpEntry,
+    extensionVersion,
+    mcpHash,
+  );
 
   return {
     ok: true,
     message: [
-      '已从插件内嵌包写入 MCP + Skill（无需 clone horsewhip 仓库）。',
-      '已写入 .cursor/mcp.json、.mcp.json，并记录 .git/horsewhip/agent-setup.json。',
-      '已写入 .git/horsewhip/bundled-agent.json — 可把其中 userPrompt 复制给 AI 一键配置其它项目。',
-      skillNote,
-      slashNote,
+      '已配置 Horsewhip Agent：',
+      `- ${agentSetupStampPath(workspaceRoot)}`,
+      `- ${path.join(workspaceRoot, '.git', 'horsewhip', 'bundled-agent.json')}`,
+      `- ${chituMcpFile}（赤兔 MCP，alwaysLoad）`,
       '',
-      'Cursor / Vibecode：重载窗口，在 MCP 设置中确认 horsewhip 已启用；改代码前输入 /horsewhip <任务>。',
-      'Claude Code：退出并重新进入项目目录的 claude 会话，运行 /mcp 批准 horsewhip；改代码前输入 /horsewhip <任务>。',
-    ]
-      .filter(Boolean)
-      .join('\n'),
+      '未写入 .cursor / .claude（Skill、斜杠命令）。若用 Cursor，可选运行：',
+      extSetup,
+      '',
+      '完成后重载窗口；赤兔 / Claude Code 会话内 /mcp 批准 horsewhip。',
+    ].join('\n'),
   };
 }
 
@@ -724,10 +691,9 @@ function isAutoFixable(issues: AgentSetupIssue[]): boolean {
   if (issues.includes('stale_hash')) return false;
   return (
     issues.length > 0 &&
-    !issues.includes('not_configured') &&
     !issues.includes('missing_bundled') &&
     issues.every((i) =>
-      ['stale_version', 'stale_path', 'partial_config', 'config_mismatch', 'missing_entry'].includes(
+      ['not_configured', 'stale_version', 'stale_path', 'missing_entry', 'config_mismatch'].includes(
         i,
       ),
     )
@@ -766,10 +732,10 @@ export async function promptAgentSetupIfNeeded(
       extensionVersion,
       { confirmNonGit: false },
     );
-    if (ok) {
+    if (ok.ok) {
       await clearAgentSetupDismissals(context);
       const reload = await vscode.window.showInformationMessage(
-        `Horsewhip 已升级到 ${extensionVersion}，Agent MCP 配置已自动更新。`,
+        `Horsewhip 已升级到 ${extensionVersion}，Agent 与赤兔 MCP 配置已自动更新。`,
         '重载窗口',
         '稍后',
       );

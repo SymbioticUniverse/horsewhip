@@ -5,7 +5,11 @@ function isCommitHeaderLine(line) {
   return /^[0-9a-f]{7,40}\|/i.test(t);
 }
 
-function sliceLogByCommitLimit(text, maxCommits) {
+function countCommitsInLog(text) {
+  return hw.collectLogCommitBlocks(text).length;
+}
+
+function collectLogCommitBlocks(text) {
   const lines = text.split('\n');
   const blocks = [];
   let block = null;
@@ -18,6 +22,12 @@ function sliceLogByCommitLimit(text, maxCommits) {
     }
   }
   if (block) blocks.push(block);
+  return blocks;
+}
+
+/** @deprecated use sliceLogByCommitPage */
+function sliceLogByCommitLimit(text, maxCommits) {
+  const blocks = hw.collectLogCommitBlocks(text);
   const total = blocks.length;
   const limit = Math.max(1, maxCommits || total);
   const kept = blocks.slice(0, Math.min(limit, total));
@@ -25,6 +35,39 @@ function sliceLogByCommitLimit(text, maxCommits) {
     text: kept.map((b) => b.join('\n')).join('\n\n'),
     totalCommits: total,
     loaded: kept.length,
+  };
+}
+
+/**
+ * 离散分页：pageIndex 0 = C1…C50（最旧），页码越大越新；C 列全局连续不重编。
+ * git log 块序为最新在前，故按全局列号反推块区间。
+ */
+function sliceLogByCommitPage(text, pageIndex, pageSize) {
+  const blocks = hw.collectLogCommitBlocks(text);
+  const total = blocks.length;
+  const size = Math.max(1, pageSize || hw.CONFIG.COMMIT_PAGE_SIZE);
+  const page = Math.max(0, Math.trunc(pageIndex || 0));
+  const pageCount = Math.max(1, Math.ceil(total / size));
+  const globalColStart = total ? page * size + 1 : 0;
+  const globalColEnd = total ? Math.min((page + 1) * size, total) : 0;
+  const loaded = total ? globalColEnd - globalColStart + 1 : 0;
+
+  let kept = [];
+  if (loaded > 0) {
+    const blockStart = total - globalColEnd;
+    const blockEnd = total - globalColStart + 1;
+    kept = blocks.slice(blockStart, blockEnd);
+  }
+
+  return {
+    text: kept.map((b) => b.join('\n')).join('\n\n'),
+    totalCommits: total,
+    loaded,
+    pageIndex: page,
+    pageCount,
+    columnOffset: page * size,
+    globalColStart,
+    globalColEnd,
   };
 }
 
@@ -106,9 +149,10 @@ function parseGitLog(text, options = {}) {
   const headHash = hw.resolveHeadHash(commits, commitMap, options.gitBranches || []);
   const dag = hw.analyzeDAG(commits, commitMap, headHash);
 
+  const columnOffset = Math.max(0, options.columnOffset || 0);
   commits.forEach((c, i) => {
-    c.versionIndex = i + 1;
-    c.globalIndex = i;
+    c.versionIndex = columnOffset + i + 1;
+    c.globalIndex = columnOffset + i;
     c.files = [...new Set(c.files)].sort();
     c.isMainline = dag.mainlineSet.has(c.hash);
     c.graphX = dag.graphX[c.hash] ?? i;
@@ -123,6 +167,12 @@ function parseGitLog(text, options = {}) {
   });
 
   hw.assignDisplayColumns(commits);
+
+  const uploadColumnByIndex = {};
+  commits.forEach((c) => {
+    const col = c.versionIndex ?? c.displayColumn;
+    if (col != null) uploadColumnByIndex[col] = c;
+  });
 
   const fileTimelines = {};
   for (const c of commits) {
@@ -140,14 +190,18 @@ function parseGitLog(text, options = {}) {
 
   return {
     commits,
+    uploadColumnByIndex,
     fileTimelines,
     commitMap,
     mainlineSet: dag.mainlineSet,
     trunkLaneCommitSet: dag.trunkLaneCommitSet,
     branchSegments: dag.branchSegments,
     headHash: dag.headHash,
-    totalCommitsInLog: commits.length,
+    totalCommitsInLog: options.totalCommitsInLog ?? commits.length,
     loadedCommitCount: commits.length,
+    columnOffset,
+    globalColStart: columnOffset + 1,
+    globalColEnd: columnOffset + commits.length,
   };
 }
 
@@ -174,7 +228,10 @@ function buildCommitMap(commits) {
 
 Object.assign(hw, {
   isCommitHeaderLine,
+  countCommitsInLog,
+  collectLogCommitBlocks,
   sliceLogByCommitLimit,
+  sliceLogByCommitPage,
   resolveHeadHash,
   parseGitLog,
   parseRefs,

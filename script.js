@@ -12,12 +12,15 @@
     LANE_HEIGHT: 31,
     /** 最底泳道 Vn 标签在节点下方，需额外可滚动高度 */
     LANE_BOTTOM_PAD: 22,
-    FUTURE_COLUMNS: 120,
-    RULER_PRESET: 100,
-    RULER_EXPAND_THRESHOLD: 70,
-    RULER_EXPAND_TO: 200,
-    COMMIT_PAGE_SIZE: 100,
-    COMMIT_PAGE_STEP: 100,
+    FUTURE_COLUMNS: 48,
+    RULER_PRESET: 48,
+    /** Extra empty C columns past loaded history (ruler/grid only). */
+    RULER_FUTURE_PAD: 12,
+    /** 单页最多解析/绘制的版本数（离散分页，不累积上一页） */
+    COMMIT_PAGE_SIZE: 50,
+    /** Skip staggered SVG entrance when loaded commits exceed this. */
+    GRAPH_ENTRANCE_MAX_COMMITS: 40,
+    GRAPH_ENTRANCE_MAX_ELEMENTS: 72,
     COLUMN_VIEW_OVERSCAN: 4,
     ZOOM_MIN: 0.45,
     ZOOM_MAX: 2.2,
@@ -94,8 +97,13 @@
     renderGeneration: 0,
     catalog: null,
     laneSliceCache: null,
+    /** Fingerprint of lane tree — match ⇒ skip full SVG rebuild on refresh. */
+    renderTopologyKey: "",
     rawLogText: null,
-    commitLoadLimit: 100,
+    /** 0 = 最新一页（含 HEAD）；每 +1 向更早历史翻一页 */
+    commitPageIndex: 0,
+    /** 点击翻页后等待宿主拉取更长 git log */
+    pendingCommitPageIndex: null,
     totalCommitsInLog: 0,
     graphZoom: 1,
     visibleColumnWindow: null,
@@ -106,6 +114,8 @@
     focusedFilePath: null,
     viewportAnimGeneration: 0,
     whipSoundMuted: false,
+    /** Previous checkout before latest setGitBranches (for branch-switch detection). */
+    prevGitBranch: "",
     gitBranches: [],
     currentGitBranch: "",
     highlightBranchName: null,
@@ -186,6 +196,10 @@
     largeWarn: $("#large-data-warn"),
     largeWarnText: $("#large-warn-text"),
     btnLoadMoreCommits: $("#btn-load-more-commits"),
+    commitPager: $("#hw-commit-pager"),
+    commitPageLabel: $("#commit-page-label"),
+    btnCommitPageOlder: $("#btn-commit-page-older"),
+    btnCommitPageNewer: $("#btn-commit-page-newer"),
     btnZoomIn: $("#btn-zoom-in"),
     btnZoomOut: $("#btn-zoom-out"),
     btnWhipSound: $("#btn-whip-sound"),
@@ -220,7 +234,10 @@
     const t = line.trim();
     return /^[0-9a-f]{7,40}\|/i.test(t);
   }
-  function sliceLogByCommitLimit(text, maxCommits) {
+  function countCommitsInLog(text) {
+    return hw.collectLogCommitBlocks(text).length;
+  }
+  function collectLogCommitBlocks(text) {
     const lines = text.split("\n");
     const blocks = [];
     let block = null;
@@ -233,6 +250,10 @@
       }
     }
     if (block) blocks.push(block);
+    return blocks;
+  }
+  function sliceLogByCommitLimit(text, maxCommits) {
+    const blocks = hw.collectLogCommitBlocks(text);
     const total = blocks.length;
     const limit = Math.max(1, maxCommits || total);
     const kept = blocks.slice(0, Math.min(limit, total));
@@ -240,6 +261,32 @@
       text: kept.map((b) => b.join("\n")).join("\n\n"),
       totalCommits: total,
       loaded: kept.length
+    };
+  }
+  function sliceLogByCommitPage(text, pageIndex, pageSize) {
+    const blocks = hw.collectLogCommitBlocks(text);
+    const total = blocks.length;
+    const size = Math.max(1, pageSize || hw.CONFIG.COMMIT_PAGE_SIZE);
+    const page = Math.max(0, Math.trunc(pageIndex || 0));
+    const pageCount = Math.max(1, Math.ceil(total / size));
+    const globalColStart = total ? page * size + 1 : 0;
+    const globalColEnd = total ? Math.min((page + 1) * size, total) : 0;
+    const loaded = total ? globalColEnd - globalColStart + 1 : 0;
+    let kept = [];
+    if (loaded > 0) {
+      const blockStart = total - globalColEnd;
+      const blockEnd = total - globalColStart + 1;
+      kept = blocks.slice(blockStart, blockEnd);
+    }
+    return {
+      text: kept.map((b) => b.join("\n")).join("\n\n"),
+      totalCommits: total,
+      loaded,
+      pageIndex: page,
+      pageCount,
+      columnOffset: page * size,
+      globalColStart,
+      globalColEnd
     };
   }
   function resolveHeadHash(commits, commitMap, gitBranches) {
@@ -314,9 +361,10 @@
     const commitMap = hw.buildCommitMap(commits);
     const headHash = hw.resolveHeadHash(commits, commitMap, options.gitBranches || []);
     const dag = hw.analyzeDAG(commits, commitMap, headHash);
+    const columnOffset = Math.max(0, options.columnOffset || 0);
     commits.forEach((c, i) => {
-      c.versionIndex = i + 1;
-      c.globalIndex = i;
+      c.versionIndex = columnOffset + i + 1;
+      c.globalIndex = columnOffset + i;
       c.files = [...new Set(c.files)].sort();
       c.isMainline = dag.mainlineSet.has(c.hash);
       c.graphX = dag.graphX[c.hash] ?? i;
@@ -329,6 +377,11 @@
       }
     });
     hw.assignDisplayColumns(commits);
+    const uploadColumnByIndex = {};
+    commits.forEach((c) => {
+      const col = c.versionIndex ?? c.displayColumn;
+      if (col != null) uploadColumnByIndex[col] = c;
+    });
     const fileTimelines = {};
     for (const c of commits) {
       for (const f of c.files) {
@@ -344,14 +397,18 @@
     }
     return {
       commits,
+      uploadColumnByIndex,
       fileTimelines,
       commitMap,
       mainlineSet: dag.mainlineSet,
       trunkLaneCommitSet: dag.trunkLaneCommitSet,
       branchSegments: dag.branchSegments,
       headHash: dag.headHash,
-      totalCommitsInLog: commits.length,
-      loadedCommitCount: commits.length
+      totalCommitsInLog: options.totalCommitsInLog ?? commits.length,
+      loadedCommitCount: commits.length,
+      columnOffset,
+      globalColStart: columnOffset + 1,
+      globalColEnd: columnOffset + commits.length
     };
   }
   function parseRefs(raw) {
@@ -375,7 +432,10 @@
   }
   Object.assign(hw, {
     isCommitHeaderLine,
+    countCommitsInLog,
+    collectLogCommitBlocks,
     sliceLogByCommitLimit,
+    sliceLogByCommitPage,
     resolveHeadHash,
     parseGitLog,
     parseRefs,
@@ -746,6 +806,44 @@
     }
     return false;
   }
+  function resolveActiveHeadHash(commitMap, gitBranches, currentBranch) {
+    const commits = Object.values(commitMap || {});
+    const cur = String(currentBranch || "").trim();
+    if (cur && !/^detached/i.test(cur)) {
+      const tip = gitBranches?.find((b) => b.name === cur)?.hash;
+      if (tip && commitMap[tip]) return tip;
+      const curLower = cur.toLowerCase();
+      for (const c of commits) {
+        if ((c.refs || []).some((r) => hw.normalizeRefName(r).toLowerCase() === curLower)) {
+          return c.hash;
+        }
+      }
+    }
+    if (/^detached/i.test(cur)) {
+      const m = cur.match(/@?\s*([0-9a-f]{7,40})/i);
+      if (m) {
+        const resolved = hw.resolveCommitHash(m[1], commitMap);
+        if (resolved) return resolved.hash;
+      }
+    }
+    for (const c of commits) {
+      if ((c.refs || []).some((r) => /^HEAD\s*->/i.test(String(r)))) return c.hash;
+    }
+    return hw.resolveHeadHash(commits, commitMap, gitBranches || []);
+  }
+  function syncParsedActiveHead(parsed) {
+    if (!parsed?.commitMap) return;
+    parsed.activeHeadHash = hw.resolveActiveHeadHash(
+      parsed.commitMap,
+      hw.state.gitBranches,
+      hw.state.currentGitBranch
+    );
+  }
+  function isOnMainBranch() {
+    const cur = String(hw.state.currentGitBranch || "").trim();
+    if (!cur || /^detached/i.test(cur)) return false;
+    return hw.isMainBranchName(cur);
+  }
   Object.assign(hw, {
     branchRefNames,
     normalizeRefName,
@@ -763,7 +861,10 @@
     analyzeDAG,
     collectBranchCommits,
     extractBranchName,
-    isReachableFrom
+    isReachableFrom,
+    resolveActiveHeadHash,
+    syncParsedActiveHead,
+    isOnMainBranch
   });
 
   // src/git/columns.js
@@ -855,16 +956,23 @@
   }
   function commitAtUploadColumn(parsed, columnV) {
     if (!parsed) return null;
+    const hit = parsed.uploadColumnByIndex?.[columnV];
+    if (hit) return hit;
     return parsed.commits.find(
       (c) => c.versionIndex === columnV || hw.columnsMatch(c.displayColumn, columnV)
     ) || null;
   }
   function headUploadColumn(parsed) {
-    const head = hw.headCommit(parsed);
-    return head?.versionIndex ?? head?.displayColumn ?? parsed?.commits?.length ?? 0;
+    if (!parsed) return 0;
+    const hash = parsed.activeHeadHash || parsed.headHash;
+    const hit = hash && parsed.commitMap?.[hash];
+    if (hit) return hit.versionIndex ?? hit.displayColumn ?? 1;
+    return parsed.totalCommitsInLog ?? parsed.commits?.length ?? 0;
   }
   function maxLoadedUploadColumn(parsed) {
-    if (!parsed?.commits?.length) return 0;
+    if (!parsed) return 0;
+    if (parsed.globalColEnd != null) return parsed.globalColEnd;
+    if (!parsed.commits?.length) return 0;
     let max = 0;
     parsed.commits.forEach((c) => {
       const col = c.versionIndex ?? c.displayColumn ?? 0;
@@ -887,11 +995,27 @@
     return c?.subject?.trim() || "";
   }
   function rulerExtent(parsed) {
-    const headV = hw.headMainlineVersion(parsed) || 0;
-    const loadedMax = hw.maxLoadedUploadColumn(parsed);
-    let extent = hw.CONFIG.RULER_PRESET;
-    if (Math.max(headV, loadedMax) >= hw.CONFIG.RULER_EXPAND_THRESHOLD) extent = hw.CONFIG.RULER_EXPAND_TO;
-    return Math.max(extent, headV + 1, loadedMax + 1);
+    const pageStart = parsed?.globalColStart ?? 1;
+    const pageEnd = hw.maxLoadedUploadColumn(parsed);
+    const pad = hw.CONFIG.RULER_FUTURE_PAD ?? 12;
+    const span = Math.max(pageEnd - pageStart + 1, 1);
+    const preset = Math.min(hw.CONFIG.RULER_PRESET ?? 48, span + pad);
+    return Math.max(pageStart, pageEnd + pad, preset);
+  }
+  function rulerColumnRange(parsed) {
+    const extent = hw.rulerExtent(parsed);
+    const pageStart = parsed?.globalColStart ?? 1;
+    const pageEnd = hw.maxLoadedUploadColumn(parsed);
+    let vMin = pageStart;
+    let vMax = extent;
+    const win = hw.state.visibleColumnWindow;
+    if (win) {
+      vMin = Math.max(pageStart, Math.floor(win.vMin) - 4);
+      vMax = Math.min(extent, Math.ceil(win.vMax) + 4);
+    }
+    vMax = Math.max(vMax, pageEnd);
+    if (vMin > vMax) return { vMin: pageStart, vMax: extent };
+    return { vMin, vMax };
   }
   Object.assign(hw, {
     assignDisplayColumns,
@@ -911,7 +1035,8 @@
     maxLoadedUploadColumn,
     versionLabelWithSubject,
     commitSubjectForNode,
-    rulerExtent
+    rulerExtent,
+    rulerColumnRange
   });
 
   // src/graph/branch-merge.js
@@ -1785,6 +1910,18 @@
       contentHeight: hw.graphSvgHeight(lanes.length)
     };
   }
+  function computeRenderTopologyKey() {
+    const parsed = hw.state.parsed;
+    if (!parsed) return "";
+    const allFiles = hw.getLaneSourceFiles(parsed);
+    const baseLanes = hw.collectVisibleLanes(allFiles);
+    const withBranches = hw.insertBranchLanes(baseLanes, parsed.branchSegments || []);
+    const paths = withBranches.map((l) => `${l.type}:${l.path}:${l.isBranchLane ? 1 : 0}`).join("|");
+    const expanded = [...hw.state.expandedPaths].sort().join("|");
+    return `${paths}
+${expanded}
+${hw.state.commitPageIndex}`;
+  }
   Object.assign(hw, {
     insertBranchLanes,
     wrapHue,
@@ -1817,7 +1954,8 @@
     getFilteredFiles,
     hashBit,
     pickHubLane,
-    buildLaneCatalog
+    buildLaneCatalog,
+    computeRenderTopologyKey
   });
 
   // src/graph/build.js
@@ -2757,8 +2895,9 @@ git reset --hard ${hash}`;
     return nodes.length ? nodes[nodes.length - 1] : null;
   }
   function syncNodeLockRings() {
-    d3.selectAll(".node-lock-aim").remove();
-    d3.selectAll(".node-group").each(function() {
+    const graph = hw.gScroll || d3;
+    graph.selectAll(".node-lock-aim").remove();
+    graph.selectAll(".node-group").each(function() {
       const d = d3.select(this).datum();
       if (!d?.id || !hw.state.lockedNodeIds.has(d.id)) return;
       const lane = d.lane;
@@ -2776,18 +2915,19 @@ git reset --hard ${hash}`;
       if (list.length) hw.tryMapMcpPathsToNodes(list);
     }
     const bundle = hw.state.selectedLink;
-    d3.selectAll(".node-selection-ring").remove();
-    d3.selectAll(".node-group").classed("node-group--selected", function() {
+    const graph = hw.gScroll || d3;
+    graph.selectAll(".node-selection-ring").remove();
+    graph.selectAll(".node-group").classed("node-group--selected", function() {
       const d = d3.select(this).datum();
       return d?.id && hw.state.selectedNodeIds.has(d.id) && !hw.state.lockedNodeIds.has(d.id);
     });
-    d3.selectAll(".node-group").classed("node-group--locked", function() {
+    graph.selectAll(".node-group").classed("node-group--locked", function() {
       const d = d3.select(this).datum();
       return d?.id && hw.state.lockedNodeIds.has(d.id);
     });
     hw.syncNodeLockRings();
     hw.setPulseNode(hw.state.pulseNodeId);
-    d3.selectAll(".link-group").classed("link-group--selected", function() {
+    graph.selectAll(".link-group").classed("link-group--selected", function() {
       const d = d3.select(this).select(".link-core").datum();
       return bundle && d && (d.id === bundle.id || d.to?.id === bundle.id);
     });
@@ -2989,8 +3129,10 @@ git reset --hard ${hash}`;
     const rawMax = 1 + (pan + vpW - m - origin) / spacing;
     const headCol = hw.state.parsed ? hw.headMainlineVersion(hw.state.parsed) || hw.headColumn(hw.state.parsed) : 1;
     const pad = hw.CONFIG.COLUMN_VIEW_OVERSCAN;
+    const rawVMin = Math.min(rawMin, headCol) - pad;
     return {
-      vMin: Math.min(rawMin, headCol) - pad,
+      // Always build C1 nodes even when panned to HEAD (oldest commit must not vanish).
+      vMin: Math.min(rawVMin, 1),
       vMax: Math.max(rawMax, headCol) + pad,
       headCol
     };
@@ -3240,22 +3382,37 @@ git reset --hard ${hash}`;
     hw.setGraphZoom((hw.state.graphZoom || 1) * factor);
   }
   function updatePaginationUI(parsed) {
-    if (!hw.els.largeWarn || !parsed) return;
-    const loaded = parsed.loadedCommitCount ?? parsed.commits.length;
-    const total = parsed.totalCommitsInLog ?? loaded;
-    if (total <= hw.CONFIG.COMMIT_PAGE_SIZE && loaded >= total) {
-      hw.els.largeWarn.hidden = true;
+    const pager = hw.els.commitPager;
+    const label = hw.els.commitPageLabel;
+    const btnOlder = hw.els.btnCommitPageOlder;
+    const btnNewer = hw.els.btnCommitPageNewer;
+    if (!parsed) {
+      if (pager) pager.hidden = true;
       return;
     }
-    if (hw.els.largeWarnText) {
-      hw.els.largeWarnText.textContent = total > loaded ? `\u5DF2\u52A0\u8F7D ${loaded}/${total} commits\uFF08\u5206\u9875\uFF09` : `${total} commits`;
+    const total = parsed.totalCommitsInLog ?? parsed.commits.length;
+    const pageIndex = parsed.commitPageIndex ?? hw.state.commitPageIndex ?? 0;
+    const pageCount = parsed.commitPageCount ?? hw.maxCommitPageIndex(total) + 1;
+    const loaded = parsed.loadedCommitCount ?? parsed.commits.length;
+    const cRange = parsed.globalColStart && parsed.globalColEnd ? ` \xB7 C${parsed.globalColStart}\u2013C${parsed.globalColEnd}` : "";
+    const show = total > hw.commitPageSize() || pageIndex > 0;
+    const onHeadPage = hw.isHeadCommitPage(pageIndex, total);
+    if (pager) pager.hidden = !show;
+    if (label) {
+      label.textContent = `\u7B2C ${pageIndex + 1}/${pageCount} \u9875 \xB7 \u672C\u9875 ${loaded} \u7248${cRange}${onHeadPage ? " \xB7 \u542B HEAD" : ""}`;
     }
-    if (hw.els.btnLoadMoreCommits) {
-      const canMore = loaded < total;
-      hw.els.btnLoadMoreCommits.hidden = !canMore;
-      hw.els.btnLoadMoreCommits.textContent = canMore ? `+${Math.min(hw.CONFIG.COMMIT_PAGE_STEP, total - loaded)}` : "";
+    if (btnNewer) {
+      btnNewer.disabled = pageIndex <= 0;
+      btnNewer.title = pageIndex <= 0 ? "\u5DF2\u5728\u6700\u65E7\u4E00\u9875 (C1 \u8D77)" : "\u4E0A\u4E00\u9875\uFF08\u66F4\u65E7\uFF0C\u5982 C1\u2013C50\uFF09";
     }
-    hw.els.largeWarn.hidden = false;
+    if (btnOlder) {
+      btnOlder.disabled = pageIndex >= pageCount - 1;
+      btnOlder.title = pageIndex >= pageCount - 1 ? "\u5DF2\u5728\u6700\u65B0\u4E00\u9875 (\u542B HEAD)" : "\u4E0B\u4E00\u9875\uFF08\u66F4\u65B0\uFF0C\u5982 C51\u2013C100\uFF09";
+    }
+    const legacy = hw.els.btnLoadMoreCommits;
+    if (legacy) {
+      legacy.hidden = true;
+    }
   }
   function versionX(columnV) {
     return hw.versionColumnX(columnV);
@@ -3414,14 +3571,33 @@ git reset --hard ${hash}`;
     });
   }
   function pickDefaultPulseNode(nodes, parsed) {
-    const headCol = hw.headMainlineVersion(parsed) || 1;
+    const head = hw.headCommit(parsed);
+    const headCol = (head?.versionIndex ?? head?.displayColumn ?? hw.headMainlineVersion(parsed)) || 1;
+    const headHash = head?.hash;
     const trunk = parsed.trunkLaneCommitSet || parsed.mainlineSet;
+    const onMain = hw.isOnMainBranch();
     const pulseEligible = (n) => hw.nodeCanShowTooltip(n) && !hw.isBranchGraphAnchor(n);
-    const atHead = nodes.filter((n) => pulseEligible(n) && hw.columnsMatch(n.displayColumn, headCol));
-    if (atHead.length) {
-      const onBranch = atHead.find((n) => !trunk.has(n.hash));
-      const onTrunk = atHead.find((n) => trunk.has(n.hash));
-      return (onBranch || onTrunk || atHead[0]).id;
+    if (headHash) {
+      const atHead = nodes.filter((n) => pulseEligible(n) && n.hash === headHash);
+      if (atHead.length) {
+        if (onMain) {
+          const onTrunk = atHead.find((n) => !n.lane?.isBranchLane && trunk.has(n.hash)) ?? atHead.find((n) => trunk.has(n.hash));
+          if (onTrunk) return onTrunk.id;
+        } else {
+          const onBranch = atHead.find((n) => n.lane?.isBranchLane) ?? atHead.find((n) => !trunk.has(n.hash));
+          if (onBranch) return onBranch.id;
+        }
+        return atHead[0].id;
+      }
+    }
+    const atHeadCol = nodes.filter((n) => pulseEligible(n) && hw.columnsMatch(n.displayColumn, headCol));
+    if (atHeadCol.length) {
+      if (onMain) {
+        const onTrunk = atHeadCol.find((n) => trunk.has(n.hash));
+        return (onTrunk || atHeadCol[0]).id;
+      }
+      const onBranch = atHeadCol.find((n) => n.lane?.isBranchLane || !trunk.has(n.hash));
+      return (onBranch || atHeadCol[0]).id;
     }
     const branchTip = nodes.find((n) => pulseEligible(n) && n.lane?.isBranchLane);
     if (branchTip) return branchTip.id;
@@ -3755,7 +3931,9 @@ git reset --hard ${hash}`;
   function runGraphEntrance() {
     const animate = hw.state.animateNext;
     hw.state.animateNext = false;
-    if (!animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const commitCount = hw.state.parsed?.commits?.length ?? 0;
+    const maxCommits = hw.CONFIG.GRAPH_ENTRANCE_MAX_COMMITS ?? 40;
+    if (!animate || commitCount > maxCommits || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       hw.gScroll.selectAll(".node-group").attr("opacity", 1);
       hw.gScroll.selectAll(".link-core").style("opacity", 1);
       return;
@@ -3776,6 +3954,12 @@ git reset --hard ${hash}`;
       const col = d?.displayColumn ?? d?.graphX ?? 0;
       return { el, rank: hw.spatialEntranceRank(laneIndex, col) };
     }).sort((a, b) => a.rank - b.rank);
+    const maxElements = hw.CONFIG.GRAPH_ENTRANCE_MAX_ELEMENTS ?? 72;
+    if (linkEls.length + nodeEls.length > maxElements) {
+      hw.gScroll.selectAll(".node-group").attr("opacity", 1);
+      hw.gScroll.selectAll(".link-core").style("opacity", 1);
+      return;
+    }
     nodeEls.forEach(({ el }, i) => {
       d3.select(el).attr("opacity", 0).transition().delay(28 + i * 10).duration(220).ease(d3.easeCubicOut).attr("opacity", 1);
     });
@@ -3941,6 +4125,7 @@ git reset --hard ${hash}`;
     }
     hw.state.panX = hw.clampPan(hw.state.panX, bounds);
     hw.svgLayout = { innerH, panBounds: bounds, headX: hw.headXContent(catalog.head) };
+    hw.updateVisibleColumnWindow();
     const gRuler2 = hw.gRuler.append("g").attr("class", "graph-ruler-inner");
     hw.renderVersionRulerHeader(gRuler2, catalog);
     const g = hw.gScroll.append("g").attr("class", "graph-content-inner");
@@ -3952,6 +4137,35 @@ git reset --hard ${hash}`;
       busG: g.append("g").attr("class", "buses"),
       renderedLanes: /* @__PURE__ */ new Set()
     };
+    hw.applyGraphTransformImmediate();
+  }
+  function refreshVersionRuler(catalog) {
+    if (!hw.gRuler || !hw.graphRenderCtx) return;
+    hw.updateVisibleColumnWindow();
+    hw.gRuler.selectAll(".graph-ruler-inner").remove();
+    const gRulerInner = hw.gRuler.append("g").attr("class", "graph-ruler-inner");
+    hw.renderVersionRulerHeader(gRulerInner, catalog);
+    const innerG = hw.gScroll.select(".graph-content-inner");
+    if (!innerG.empty()) {
+      innerG.selectAll(".version-ruler__grid").remove();
+      const innerH = hw.laneBlockHeight(catalog.lanes.length);
+      hw.renderVersionRulerGrid(innerG, catalog, innerH);
+    }
+  }
+  function syncGraphShellDimensions(catalog) {
+    if (!hw.svgRoot || !catalog || !hw.graphRenderCtx) return;
+    const height = catalog.contentHeight;
+    const width = hw.graphViewportWidthPx();
+    hw.svgRoot.attr("width", width).attr("height", height).attr("viewBox", `0 0 ${width} ${height}`);
+    const bg = hw.svgRoot.select(":scope > rect");
+    if (!bg.empty()) bg.attr("width", width).attr("height", height);
+    hw.els.graphSvg.style.width = `${width}px`;
+    hw.els.graphSvg.style.height = `${height}px`;
+    if (hw.svgLayout) {
+      hw.svgLayout.innerH = hw.laneBlockHeight(catalog.lanes.length);
+      hw.svgLayout.headX = hw.headXContent(catalog.head);
+    }
+    hw.graphRenderCtx.catalog = catalog;
     hw.applyGraphTransformImmediate();
   }
   function prepareFileRailAllRows(lanes) {
@@ -4135,7 +4349,7 @@ git reset --hard ${hash}`;
     const toRemove = [...hw.graphRenderCtx.renderedLanes].filter((i) => i < start || i > end);
     toRemove.forEach((i) => hw.unmountLaneSlice(i));
     const animating = hw.state.animateNext;
-    const lanesPerFrame = animating ? 1 : 3;
+    const lanesPerFrame = animating ? 1 : options.refresh ? 8 : 3;
     let mountedThisFrame = 0;
     for (let i = start; i <= end; i += 1) {
       if (!hw.renderIsAlive(gen)) return;
@@ -4166,7 +4380,7 @@ git reset --hard ${hash}`;
     if (!hw.state.parsed || !hw.renderIsAlive(gen)) return;
     hw.hideTooltip();
     hw.clearError();
-    const shouldAnimate = hw.state.animateNext;
+    const shouldAnimate = hw.state.animateNext && !options.refresh;
     hw.setGraphStreaming(true);
     if (hw.isPluginHost() && hw.els.graphEmpty) {
       hw.els.graphEmpty.classList.add("hidden");
@@ -4204,6 +4418,37 @@ git reset --hard ${hash}`;
       }
       hw.updateStats(hw.state.parsed);
       hw.updatePaginationUI(hw.state.parsed);
+      hw.state.renderTopologyKey = hw.computeRenderTopologyKey();
+    } catch (e) {
+      if (hw.renderIsAlive(gen)) hw.showError(e.message || String(e));
+    } finally {
+      if (hw.renderIsAlive(gen)) hw.setGraphStreaming(false);
+    }
+  }
+  async function incrementalViewportRefresh(gen, options = {}) {
+    if (!hw.state.parsed || !hw.renderIsAlive(gen) || !hw.graphRenderCtx) return;
+    hw.hideTooltip();
+    hw.setGraphStreaming(true);
+    try {
+      hw.state.laneSliceCache = /* @__PURE__ */ new Map();
+      const catalog = hw.buildLaneCatalog(hw.state.parsed);
+      if (!hw.renderIsAlive(gen)) return;
+      hw.state.catalog = catalog;
+      hw.syncGraphShellDimensions(catalog);
+      hw.refreshVersionRuler(catalog);
+      hw.applyGraphViewAfterMount(catalog);
+      await hw.syncVisibleLanes(gen, { ...options, invalidateSlices: true, refresh: true });
+      if (hw.renderIsAlive(gen) && !hw.applyNewHeadFocusAfterRender()) {
+        hw.updateGraphFocus();
+        hw.syncNodeRippleVisuals();
+      }
+      if (hw.renderIsAlive(gen) && options.mcpBoundaryNavigate?.length) {
+        hw.finishMcpBoundaryNavigate?.(options.mcpBoundaryNavigate);
+      }
+      hw.updateStats(hw.state.parsed);
+      hw.updatePaginationUI(hw.state.parsed);
+      hw.updatePluginBar(catalog.lanes.length);
+      hw.state.renderTopologyKey = hw.computeRenderTopologyKey();
     } catch (e) {
       if (hw.renderIsAlive(gen)) hw.showError(e.message || String(e));
     } finally {
@@ -4227,10 +4472,19 @@ git reset --hard ${hash}`;
   }
   function scheduleRenderFromState(options = {}) {
     const gen = hw.bumpRenderGeneration();
+    const topoKey = hw.computeRenderTopologyKey();
+    const canIncremental = Boolean(
+      options.refresh && hw.graphRenderCtx && hw.state.catalog && hw.svgRoot && topoKey && topoKey === hw.state.renderTopologyKey
+    );
+    if (canIncremental) {
+      void hw.incrementalViewportRefresh(gen, options);
+      return;
+    }
     hw.graphRenderCtx = null;
     hw.state.catalog = null;
     hw.state.laneSliceCache = null;
-    hw.bootstrapViewportRender(gen, options);
+    hw.state.renderTopologyKey = "";
+    void hw.bootstrapViewportRender(gen, options);
   }
   Object.assign(hw, {
     spatialEntranceRank,
@@ -4259,6 +4513,9 @@ git reset --hard ${hash}`;
     tryAssignDefaultPulse,
     applyGraphViewAfterMount,
     finalizeGraphView,
+    refreshVersionRuler,
+    syncGraphShellDimensions,
+    incrementalViewportRefresh,
     syncVisibleLanes,
     bootstrapViewportRender,
     scheduleViewportSync,
@@ -4278,10 +4535,11 @@ git reset --hard ${hash}`;
     const loadedMaxCol = hw.maxLoadedUploadColumn(parsed);
     const pulseCol = hw.pulseColumn(parsed);
     const extent = hw.rulerExtent(parsed);
+    const { vMin, vMax } = hw.rulerColumnRange(parsed);
     const extendX = hw.versionColumnX(extent);
     const chromeG = g.append("g").attr("class", "version-ruler");
     chromeG.append("rect").attr("class", "version-ruler__backdrop").attr("x", -8e3).attr("y", 0).attr("width", 16e3).attr("height", rh + 2).attr("fill", "var(--bg)");
-    for (let v = 1; v <= extent; v += 1) {
+    for (let v = vMin; v <= vMax; v += 1) {
       const vx = hw.versionColumnX(v);
       const uploadCommit = parsed ? hw.commitAtUploadColumn(parsed, v) : null;
       const isFuture = v > loadedMaxCol;
@@ -4326,8 +4584,9 @@ git reset --hard ${hash}`;
     const parsed = hw.state.parsed;
     const loadedMaxCol = hw.maxLoadedUploadColumn(parsed);
     const extent = hw.rulerExtent(parsed);
+    const { vMin, vMax } = hw.rulerColumnRange(parsed);
     const gridG = g.append("g").attr("class", "version-ruler__grid");
-    for (let v = 1; v <= extent; v += 1) {
+    for (let v = vMin; v <= vMax; v += 1) {
       const vx = hw.versionColumnX(v);
       const uploadCommit = parsed ? hw.commitAtUploadColumn(parsed, v) : null;
       const isFuture = v > loadedMaxCol;
@@ -4898,7 +5157,7 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     hw.els.tooltip.setAttribute("hidden", "");
     hw.els.tooltip.classList.remove("is-open");
     hw.els.tooltip.style.display = "";
-    d3.selectAll(".node-group--hover").classed("node-group--hover", false);
+    (hw.gScroll || d3).selectAll(".node-group--hover").classed("node-group--hover", false);
   }
   function bindFolderNodePointer(g, node) {
     g.style("pointer-events", "all");
@@ -5086,6 +5345,35 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     toggleGuardActive,
     onHostGuardActive,
     syncGuardArmButton
+  });
+
+  // src/ui/commit-pager.js
+  var pagerWired = false;
+  function resolveCommitPagerEls() {
+    hw.els.commitPager = hw.els.commitPager || document.getElementById("hw-commit-pager");
+    hw.els.commitPageLabel = hw.els.commitPageLabel || document.getElementById("commit-page-label");
+    hw.els.btnCommitPageOlder = hw.els.btnCommitPageOlder || document.getElementById("btn-commit-page-older");
+    hw.els.btnCommitPageNewer = hw.els.btnCommitPageNewer || document.getElementById("btn-commit-page-newer");
+  }
+  function onPagerClick(handler) {
+    return (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      handler();
+    };
+  }
+  function wireCommitPager() {
+    resolveCommitPagerEls();
+    if (pagerWired) return;
+    const { btnCommitPageOlder, btnCommitPageNewer } = hw.els;
+    if (!btnCommitPageOlder && !btnCommitPageNewer) return;
+    btnCommitPageOlder?.addEventListener("click", onPagerClick(() => hw.nextCommitPage()));
+    btnCommitPageNewer?.addEventListener("click", onPagerClick(() => hw.prevCommitPage()));
+    pagerWired = true;
+  }
+  Object.assign(hw, {
+    resolveCommitPagerEls,
+    wireCommitPager
   });
 
   // src/audio/whip.js
@@ -5440,6 +5728,121 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     bindWhipFloatReposition
   });
 
+  // src/app/commit-page.js
+  function commitPageSize() {
+    return hw.CONFIG.COMMIT_PAGE_SIZE;
+  }
+  function maxCommitPageIndex(totalCommits) {
+    const total = Math.max(0, totalCommits || 0);
+    const size = hw.commitPageSize();
+    if (total <= 0) return 0;
+    return Math.max(0, Math.ceil(total / size) - 1);
+  }
+  function isHeadCommitPage(pageIndex, totalCommits) {
+    return pageIndex === hw.maxCommitPageIndex(totalCommits);
+  }
+  function commitsNeededForPage(pageIndex) {
+    return Math.min(
+      (Math.max(0, pageIndex) + 1) * hw.commitPageSize(),
+      hw.state.totalCommitsInLog || Number.POSITIVE_INFINITY
+    );
+  }
+  function notifyHostCommitFetchForPage(pageIndex) {
+    if (!hw.isPluginHost()) return;
+    const need = (Math.max(0, pageIndex) + 1) * hw.commitPageSize() + 10;
+    window.HorsewhipPluginBridge?.notifyCommitFetchLimit?.(need);
+  }
+  function focusViewportForCommitPage(parsed, pageIndex) {
+    if (!parsed?.commits?.length) return;
+    const total = parsed.totalCommitsInLog ?? parsed.commits.length;
+    if (hw.isHeadCommitPage(pageIndex, total)) {
+      const head = hw.headCommit(parsed);
+      const col2 = head?.versionIndex ?? head?.displayColumn;
+      if (col2 != null) {
+        hw.state.focusGraphX = col2;
+        if (hw.panXForColumnFocus) hw.state.panX = hw.panXForColumnFocus(col2);
+      }
+      return;
+    }
+    const newestOnPage = parsed.commits[parsed.commits.length - 1];
+    const col = newestOnPage?.versionIndex ?? newestOnPage?.displayColumn;
+    if (col == null) return;
+    hw.state.focusGraphX = col;
+    hw.state.pulseNodeId = null;
+    if (hw.panXForColumnFocus) hw.state.panX = hw.panXForColumnFocus(col);
+  }
+  function reloadCurrentCommitPage(options = {}) {
+    if (!hw.state.rawLogText) return false;
+    const pageIndex = hw.state.commitPageIndex;
+    const sliced = hw.sliceLogByCommitPage(
+      hw.state.rawLogText,
+      pageIndex,
+      hw.commitPageSize()
+    );
+    if (!sliced.loaded) return false;
+    const parsed = hw.parseGitLog(sliced.text, {
+      gitBranches: hw.state.gitBranches,
+      columnOffset: sliced.columnOffset,
+      totalCommitsInLog: hw.state.totalCommitsInLog || sliced.totalCommits
+    });
+    parsed.totalCommitsInLog = hw.state.totalCommitsInLog || sliced.totalCommits;
+    parsed.loadedCommitCount = sliced.loaded;
+    parsed.commitPageIndex = sliced.pageIndex;
+    parsed.commitPageCount = sliced.pageCount;
+    parsed.globalColStart = sliced.globalColStart;
+    parsed.globalColEnd = sliced.globalColEnd;
+    hw.enrichBranchSegmentsFromGitBranches(parsed, hw.state.gitBranches);
+    hw.syncParsedActiveHead(parsed);
+    hw.state.parsed = parsed;
+    hw.state.animateNext = false;
+    hw.focusViewportForCommitPage(parsed, pageIndex);
+    hw.scheduleRenderFromState({
+      assignDefaultPulse: options.assignDefaultPulse ?? hw.isHeadCommitPage(pageIndex, parsed.totalCommitsInLog),
+      refresh: true
+    });
+    hw.updatePaginationUI(parsed);
+    hw.updateStats(parsed);
+    return true;
+  }
+  function goToCommitPage(pageIndex) {
+    if (!hw.state.rawLogText) return;
+    const total = hw.state.totalCommitsInLog || 0;
+    const maxPage = hw.maxCommitPageIndex(total);
+    const next = Math.max(0, Math.min(maxPage, Math.trunc(pageIndex)));
+    if (next === hw.state.commitPageIndex && hw.state.parsed) return;
+    const need = (next + 1) * hw.commitPageSize();
+    if (need > total && hw.isPluginHost()) {
+      hw.state.pendingCommitPageIndex = next;
+      hw.notifyHostCommitFetchForPage(next);
+      hw.showCopyToast?.("\u6B63\u5728\u62C9\u53D6\u66F4\u591A\u63D0\u4EA4\u2026");
+      return;
+    }
+    hw.state.pendingCommitPageIndex = null;
+    hw.state.commitPageIndex = next;
+    hw.notifyHostCommitFetchForPage(next);
+    hw.reloadCurrentCommitPage({
+      assignDefaultPulse: hw.isHeadCommitPage(next, total)
+    });
+  }
+  function nextCommitPage() {
+    goToCommitPage(hw.state.commitPageIndex + 1);
+  }
+  function prevCommitPage() {
+    goToCommitPage(hw.state.commitPageIndex - 1);
+  }
+  Object.assign(hw, {
+    commitPageSize,
+    maxCommitPageIndex,
+    isHeadCommitPage,
+    commitsNeededForPage,
+    notifyHostCommitFetchForPage,
+    focusViewportForCommitPage,
+    reloadCurrentCommitPage,
+    goToCommitPage,
+    nextCommitPage,
+    prevCommitPage
+  });
+
   // src/app/data.js
   function headIndex(parsed) {
     return hw.headColumn(parsed);
@@ -5449,7 +5852,25 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     return head.versionIndex ?? head.displayColumn ?? 1;
   }
   function headCommit(parsed) {
-    return parsed.commits.find((c) => c.hash === parsed.headHash) || parsed.commits[parsed.commits.length - 1];
+    const hash = parsed.activeHeadHash || parsed.headHash;
+    const hit = parsed.commits.find((c) => c.hash === hash);
+    if (hit) return hit;
+    const globalHeadCol = parsed.totalCommitsInLog ?? parsed.commits.length;
+    if (hash && globalHeadCol) {
+      return {
+        hash,
+        versionIndex: globalHeadCol,
+        displayColumn: globalHeadCol,
+        subject: "",
+        author: "",
+        date: "",
+        files: [],
+        parents: [],
+        refs: [],
+        isMainline: true
+      };
+    }
+    return parsed.commits[parsed.commits.length - 1];
   }
   function captureHeadSnapshot() {
     if (!hw.state.parsed) return null;
@@ -5460,20 +5881,31 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
       column: head.versionIndex ?? head.displayColumn ?? 1
     };
   }
-  function findHeadMainlinePulseNodeId(parsed) {
+  function findActiveHeadPulseNodeId(parsed) {
     const head = hw.headCommit(parsed);
+    if (!head) return null;
     const col = head.versionIndex ?? head.displayColumn ?? hw.headUploadColumn(parsed);
     const trunk = parsed.trunkLaneCommitSet || parsed.mainlineSet;
-    let fallback = null;
+    const onMain = hw.isOnMainBranch();
+    const candidates = [];
     for (const n of Object.values(hw.state.nodeIndex)) {
       if (!n || !hw.nodeCanShowTooltip(n) || hw.isBranchGraphAnchor(n)) continue;
-      if (n.hash !== head.hash) continue;
-      if (!hw.columnsMatch(n.displayColumn ?? n.graphX, col)) continue;
-      if (n.lane?.isBranchLane) continue;
-      if (trunk.has(n.hash)) return n.id;
-      if (!fallback) fallback = n.id;
+      if (n.hash === head.hash) candidates.push(n);
     }
-    return fallback;
+    if (!candidates.length) {
+      for (const n of Object.values(hw.state.nodeIndex)) {
+        if (!n || !hw.nodeCanShowTooltip(n) || hw.isBranchGraphAnchor(n)) continue;
+        if (hw.columnsMatch(n.displayColumn ?? n.graphX, col)) candidates.push(n);
+      }
+    }
+    if (!candidates.length) return null;
+    if (onMain) {
+      return candidates.find((n) => !n.lane?.isBranchLane && trunk.has(n.hash))?.id ?? candidates.find((n) => trunk.has(n.hash))?.id ?? candidates[0].id;
+    }
+    return candidates.find((n) => n.lane?.isBranchLane)?.id ?? candidates.find((n) => !trunk.has(n.hash))?.id ?? candidates[0].id;
+  }
+  function findHeadMainlinePulseNodeId(parsed) {
+    return hw.findActiveHeadPulseNodeId(parsed);
   }
   function laneIndexForPulseNode(pulseId) {
     const n = pulseId ? hw.state.nodeIndex[pulseId] : null;
@@ -5501,7 +5933,7 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     hw.state.focusedFilePath = null;
     hw.syncFileRailFocusHighlight();
     hw.refreshNodeIndex();
-    const pulseId = hw.findHeadMainlinePulseNodeId(parsed);
+    const pulseId = hw.findActiveHeadPulseNodeId(parsed);
     hw.state.pulseNodeId = pulseId;
     hw.setPulseNode(pulseId);
     hw.updateGraphFocus();
@@ -5511,7 +5943,9 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     const scrollTop = laneIdx >= 0 ? hw.scrollTopForLaneCenter(laneIdx) : hw.state.scrollTop;
     void hw.animateViewportTo(panX, scrollTop, 520).then(() => {
       hw.runHeadArrivalPulse();
-      const msg = hashChanged ? "\u4E3B\u6CF3\u9053\u65B0\u4E0A\u4F20 \xB7 \u5DF2\u805A\u7126\u6700\u65B0 Cn" : "\u4E3B\u6CF3\u9053\u5DF2\u66F4\u65B0 \xB7 \u5DF2\u805A\u7126";
+      const branch = hw.state.currentGitBranch || "";
+      const onMain = hw.isOnMainBranch();
+      const msg = hashChanged ? onMain ? "\u4E3B\u6CF3\u9053\u65B0\u4E0A\u4F20 \xB7 \u5DF2\u805A\u7126\u6700\u65B0 Cn" : `${branch} \u65B0 commit \xB7 \u5DF2\u805A\u7126 ${hw.formatGlobalCommitColumn(newCol)}` : onMain ? "\u4E3B\u6CF3\u9053\u5DF2\u66F4\u65B0 \xB7 \u5DF2\u805A\u7126" : `${branch || "\u5F53\u524D\u5206\u652F"} \u5DF2\u66F4\u65B0 \xB7 \u5DF2\u805A\u7126`;
       hw.showCopyToast(msg);
     });
     return true;
@@ -5578,13 +6012,16 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     hw.els.stats.hidden = false;
     const loaded = parsed.loadedCommitCount ?? parsed.commits.length;
     const total = parsed.totalCommitsInLog ?? loaded;
-    hw.els.statCommits.textContent = total > loaded ? `${loaded}/${total} ver` : `${loaded} ver`;
+    const page = (parsed.commitPageIndex ?? hw.state.commitPageIndex ?? 0) + 1;
+    const pages = parsed.commitPageCount ?? hw.maxCommitPageIndex(total) + 1;
+    const cRange = parsed.globalColStart && parsed.globalColEnd ? ` \xB7 C${parsed.globalColStart}\u2013C${parsed.globalColEnd}` : "";
+    hw.els.statCommits.textContent = `\u672C\u9875 ${loaded} \u7248 \xB7 ${page}/${pages} \u9875${cRange}`;
     hw.els.statFiles.textContent = `${hw.getAllFiles(parsed).length} files`;
   }
   function renderFromState(options = {}) {
     hw.scheduleRenderFromState(options);
   }
-  function loadAndRender(text) {
+  function loadAndRender(text, options = {}) {
     try {
       if (typeof d3 === "undefined") {
         throw new Error("d3 \u672A\u52A0\u8F7D\uFF0C\u65E0\u6CD5\u7ED8\u5236\u6CF3\u9053");
@@ -5592,36 +6029,105 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
       if (hw.isPluginHost() && hw.els.graphEmpty) {
         hw.els.graphEmpty.classList.add("hidden");
       }
-      hw.state.headSnapshotBeforeLoad = hw.captureHeadSnapshot();
-      const savedExpanded = hw.isPluginHost() ? new Set(hw.state.expandedPaths) : null;
+      const isRefresh = Boolean(options.refresh && hw.state.rawLogText && hw.state.parsed);
+      const snapBefore = hw.captureHeadSnapshot();
+      hw.state.headSnapshotBeforeLoad = snapBefore;
+      const savedPageIndex = hw.state.commitPageIndex;
+      const savedExpanded = new Set(hw.state.expandedPaths);
+      const savedViewport = isRefresh ? {
+        panX: hw.state.panX,
+        scrollTop: hw.state.scrollTop,
+        focusGraphX: hw.state.focusGraphX,
+        pulseNodeId: hw.state.pulseNodeId,
+        graphZoom: hw.state.graphZoom
+      } : null;
       hw.state.rawLogText = text;
-      hw.state.commitLoadLimit = hw.CONFIG.COMMIT_PAGE_SIZE;
-      hw.state.totalCommitsInLog = 0;
-      const sliced = hw.sliceLogByCommitLimit(text, hw.state.commitLoadLimit);
-      hw.state.totalCommitsInLog = sliced.totalCommits;
-      const parsed = hw.parseGitLog(sliced.text, { gitBranches: hw.state.gitBranches });
-      parsed.totalCommitsInLog = sliced.totalCommits;
+      const totalCommits = hw.countCommitsInLog(text);
+      hw.state.totalCommitsInLog = totalCommits;
+      if (hw.state.pendingCommitPageIndex != null) {
+        hw.state.commitPageIndex = Math.min(
+          hw.state.pendingCommitPageIndex,
+          hw.maxCommitPageIndex(totalCommits)
+        );
+        hw.state.pendingCommitPageIndex = null;
+      } else if (!isRefresh) {
+        hw.state.commitPageIndex = hw.maxCommitPageIndex(totalCommits);
+      } else {
+        hw.state.commitPageIndex = Math.min(
+          savedPageIndex,
+          hw.maxCommitPageIndex(totalCommits)
+        );
+      }
+      hw.notifyHostCommitFetchForPage(hw.state.commitPageIndex);
+      const sliced = hw.sliceLogByCommitPage(
+        text,
+        hw.state.commitPageIndex,
+        hw.commitPageSize()
+      );
+      const parsed = hw.parseGitLog(sliced.text, {
+        gitBranches: hw.state.gitBranches,
+        columnOffset: sliced.columnOffset,
+        totalCommitsInLog: totalCommits
+      });
+      parsed.totalCommitsInLog = totalCommits;
       parsed.loadedCommitCount = sliced.loaded;
+      parsed.commitPageIndex = sliced.pageIndex;
+      parsed.commitPageCount = sliced.pageCount;
+      parsed.globalColStart = sliced.globalColStart;
+      parsed.globalColEnd = sliced.globalColEnd;
       if (!hw.state.gitBranches.length) {
         hw.state.gitBranches = hw.inferGitBranchesFromParsed(parsed);
       }
       hw.enrichBranchSegmentsFromGitBranches(parsed, hw.state.gitBranches);
+      hw.syncParsedActiveHead(parsed);
       hw.state.parsed = parsed;
-      hw.state.panX = null;
-      hw.state.scrollTop = 0;
-      hw.state.expandedPaths = /* @__PURE__ */ new Set();
-      hw.state.focusGraphX = null;
-      hw.state.pulseNodeId = null;
-      hw.state.graphZoom = 1;
-      if (hw.els.zoomLabel) hw.els.zoomLabel.textContent = "100%";
-      if (hw.isPluginHost() && savedExpanded?.size) {
-        savedExpanded.forEach((p) => hw.state.expandedPaths.add(p));
+      if (isRefresh && savedViewport) {
+        hw.state.panX = savedViewport.panX;
+        hw.state.scrollTop = savedViewport.scrollTop;
+        hw.state.focusGraphX = savedViewport.focusGraphX;
+        hw.state.graphZoom = savedViewport.graphZoom;
+        if (hw.els.zoomLabel) {
+          hw.els.zoomLabel.textContent = `${Math.round(hw.state.graphZoom * 100)}%`;
+        }
+        hw.state.expandedPaths = savedExpanded;
+        hw.state.animateNext = false;
+        const branchChanged = isRefresh && hw.state.prevGitBranch !== hw.state.currentGitBranch;
+        if (branchChanged) {
+          const head = hw.headCommit(parsed);
+          const col = head?.versionIndex ?? head?.displayColumn;
+          if (col != null) {
+            hw.state.focusGraphX = col;
+            hw.state.pulseNodeId = null;
+            if (hw.panXForColumnFocus) hw.state.panX = hw.panXForColumnFocus(col);
+          }
+        } else {
+          hw.state.pulseNodeId = savedViewport.pulseNodeId;
+        }
+      } else {
+        hw.state.panX = null;
+        hw.state.scrollTop = 0;
+        hw.state.expandedPaths = /* @__PURE__ */ new Set();
+        hw.state.focusGraphX = null;
+        hw.state.pulseNodeId = null;
+        hw.state.graphZoom = 1;
+        if (hw.els.zoomLabel) hw.els.zoomLabel.textContent = "100%";
+        if (hw.isPluginHost() && savedExpanded.size) {
+          savedExpanded.forEach((p) => hw.state.expandedPaths.add(p));
+        }
+        hw.state.animateNext = true;
       }
-      hw.state.animateNext = true;
-      hw.graphRenderCtx = null;
-      hw.state.catalog = null;
-      hw.state.laneSliceCache = null;
-      hw.renderFromState({ assignDefaultPulse: true });
+      if (!isRefresh) {
+        hw.graphRenderCtx = null;
+        hw.state.catalog = null;
+        hw.state.laneSliceCache = null;
+        hw.state.renderTopologyKey = "";
+      }
+      const onHeadPage = hw.state.commitPageIndex === hw.maxCommitPageIndex(totalCommits);
+      hw.renderFromState({
+        assignDefaultPulse: !isRefresh || hw.state.prevGitBranch !== hw.state.currentGitBranch || onHeadPage,
+        refresh: isRefresh
+      });
+      hw.updatePaginationUI(parsed);
       if (hw.state.mcpBoundaryLocked) {
         hw.refreshMcpBoundaryAfterParse?.();
       } else if (hw.state.selectedNodeIds.size) {
@@ -5640,23 +6146,14 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     }
   }
   function loadMoreCommits() {
-    if (!hw.state.rawLogText || !hw.state.parsed) return;
-    const total = hw.state.totalCommitsInLog || hw.state.parsed.totalCommitsInLog;
-    if (hw.state.commitLoadLimit >= total) return;
-    hw.state.commitLoadLimit = Math.min(hw.state.commitLoadLimit + hw.CONFIG.COMMIT_PAGE_STEP, total);
-    const sliced = hw.sliceLogByCommitLimit(hw.state.rawLogText, hw.state.commitLoadLimit);
-    const parsed = hw.parseGitLog(sliced.text, { gitBranches: hw.state.gitBranches });
-    parsed.totalCommitsInLog = total;
-    parsed.loadedCommitCount = sliced.loaded;
-    hw.state.parsed = parsed;
-    hw.state.panX = null;
-    hw.scheduleRenderFromState({ assignDefaultPulse: !hw.state.pulseNodeId });
+    hw.nextCommitPage();
   }
   Object.assign(hw, {
     headIndex,
     headColumn,
     headCommit,
     captureHeadSnapshot,
+    findActiveHeadPulseNodeId,
     findHeadMainlinePulseNodeId,
     laneIndexForPulseNode,
     runHeadArrivalPulse,
@@ -5779,6 +6276,9 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
       hw.state.catalog = null;
       hw.state.laneSliceCache = null;
       hw.state.rawLogText = null;
+      hw.state.commitPageIndex = 0;
+      hw.state.pendingCommitPageIndex = null;
+      hw.state.pendingCommitPageIndex = null;
       hw.state.boundaryFiles.clear();
       hw.state.selectedNodeIds.clear();
       hw.syncBoundaryBar();
@@ -5790,7 +6290,6 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
       if (hw.els.graphZoom) hw.els.graphZoom.hidden = true;
       hw.els.stats.hidden = true;
       hw.els.linkPanel.hidden = true;
-      hw.els.largeWarn.hidden = true;
       hw.hideTooltip();
       hw.clearError();
     });
@@ -5808,6 +6307,8 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
       hw.state.fileFilter = hw.els.fileFilter.value;
       hw.renderFromState();
     });
+    hw.els.btnLoadMoreCommits?.addEventListener("click", () => hw.nextCommitPage());
+    hw.wireCommitPager();
     try {
       const savedLayout = localStorage.getItem(hw.LANE_LAYOUT_KEY);
       if (savedLayout === hw.LANE_LAYOUT_FLAT || savedLayout === hw.LANE_LAYOUT_GROUPED) {
@@ -5861,7 +6362,6 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     }, { passive: false });
     hw.els.btnZoomIn?.addEventListener("click", () => hw.nudgeZoom(hw.CONFIG.ZOOM_STEP));
     hw.els.btnZoomOut?.addEventListener("click", () => hw.nudgeZoom(1 / hw.CONFIG.ZOOM_STEP));
-    hw.els.btnLoadMoreCommits?.addEventListener("click", hw.loadMoreCommits);
     hw.wireBoundaryBar();
     hw.wireFuseBar();
     hw.els.modalClose?.addEventListener("click", hw.closeModal);
@@ -5947,6 +6447,7 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
   } else {
     try {
       bootstrap();
+      hw.wireCommitPager?.();
     } catch (err) {
       console.error("[Horsewhip] bootstrap failed:", err);
       window.__horsewhipBootError = err?.message || String(err);
@@ -5954,7 +6455,9 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
   }
   if (hw.PER_LANE_VERSION) document.documentElement.classList.add("hw-per-lane-v");
   window.HorsewhipApp = {
-    loadLog: hw.loadAndRender,
+    loadLog(text, options) {
+      hw.loadAndRender(text, options || {});
+    },
     loadDemo() {
       if (typeof DEMO_GIT_LOG !== "undefined") {
         if (hw.isPluginHost()) hw.state.pluginDemoAllFiles = true;
@@ -5964,15 +6467,24 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     setWorkspaceFiles(paths) {
       if (!hw.isPluginHost()) return;
       hw.state.pluginDemoAllFiles = false;
-      hw.state.workspaceFiles = Array.isArray(paths) ? paths : [];
-      if (hw.state.parsed) hw.scheduleRenderFromState();
+      const next = Array.isArray(paths) ? paths : [];
+      const prev = hw.state.workspaceFiles;
+      if (prev?.length === next.length && prev.every((p, i) => p === next[i])) {
+        return;
+      }
+      hw.state.workspaceFiles = next;
+      if (hw.state.parsed) {
+        hw.scheduleRenderFromState({ refresh: true });
+      }
     },
     setGitBranches(branches, currentBranch) {
+      hw.state.prevGitBranch = hw.state.currentGitBranch || "";
       hw.state.gitBranches = Array.isArray(branches) ? branches : [];
       hw.state.currentGitBranch = currentBranch || "";
       if (hw.state.parsed) {
+        hw.syncParsedActiveHead(hw.state.parsed);
         hw.enrichBranchSegmentsFromGitBranches(hw.state.parsed, hw.state.gitBranches);
-        hw.scheduleRenderFromState();
+        hw.syncBranchLaneHighlight?.();
       } else {
         hw.renderBranchRail();
       }

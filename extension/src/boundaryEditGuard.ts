@@ -12,6 +12,7 @@ import {
   buildEditBlockedPrompt,
   buildWriteBlockedPrompt,
   isDecoupleFullLock,
+  isDenybackLock,
   isFullWorkspaceLock,
   normalizeRelPath,
   pathIsUnderAllowlist,
@@ -83,15 +84,18 @@ async function recordOverreachIntercept(
   rel: string,
   allowed: string[],
   kind: 'write' | 'edit',
-  reason: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked',
+  reason: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked' | 'denied-path',
 ): Promise<void> {
   const rec = await readAllowlistRecord(workspaceRoot);
   const fullLock = isFullWorkspaceLock(rec);
-  const auditChain = reason === 'outside-pasture' || reason === 'full-lock-tracked'
+  const denyback = isDenybackLock(rec);
+  const auditChain = reason === 'outside-pasture' || reason === 'full-lock-tracked' || reason === 'denied-path'
     ? buildOverreachAuditChain(rel, allowed)
     : undefined;
   const inlinePrompt =
-    reason === 'outside-pasture' || reason === 'full-lock-tracked'
+    reason === 'denied-path'
+      ? `【horsewhip · lkback】${rel} 在禁止修改列表内。向用户确认：「必须改 ${rel} 吗？」→ 同意后 horsewhip_remove_denied({ path: "${rel}", grantedBy: "user" }) → 立即重写。`
+      : reason === 'outside-pasture' || reason === 'full-lock-tracked'
       ? fullLock
         ? `【horsewhip · 解耦架构 · 解锁老文件】${rel} 为已跟踪文件，默认只读。向用户确认：「必须改 ${rel} 吗？」→ 同意后 horsewhip_expand_boundary({ paths: ["${rel}"], grantedBy: "user" }) → 立即重写。否则请新建文件 + import。`
         : `【horsewhip · 内联扩展】${rel} 不在当前 pasture。向用户确认：「${rel} 需扩入，同意吗？」→ 用户同意后调用 horsewhip_expand_boundary({ paths: ["${rel}"], inline: true, grantedBy: "user" }) → 立即重写 ${rel}。`
@@ -109,7 +113,7 @@ async function recordOverreachIntercept(
   await writeBoundarySync(workspaceRoot, {
     source: 'extension',
     action: 'edit_blocked',
-    lockMode: rec?.lockMode === 'full' ? 'full' : 'pasture',
+    lockMode: rec?.lockMode === 'full' ? 'full' : rec?.lockMode === 'denyback' ? 'denyback' : 'pasture',
     mode: rec?.mode === 'append-only' ? 'append-only' : 'pasture',
     locked: Boolean(rec?.locked),
     allowed,
@@ -122,7 +126,9 @@ async function recordOverreachIntercept(
     reason:
       reason === 'full-lock-tracked'
         ? '解耦架构：已跟踪文件默认只读'
-        : reason === 'outside-pasture'
+        : reason === 'denied-path'
+          ? 'lkback 反向锁：禁止修改'
+          : reason === 'outside-pasture'
           ? '不在核心/边缘范围'
           : '尚未圈定',
   });
@@ -175,19 +181,28 @@ export function isEditBypassed(rel: string): boolean {
 export async function shouldBlockEdit(
   workspaceRoot: string,
   rel: string,
-): Promise<{ block: boolean; allowed: string[]; reason?: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked' }> {
+): Promise<{ block: boolean; allowed: string[]; reason?: 'no-pasture' | 'outside-pasture' | 'full-lock-tracked' | 'denied-path' }> {
   const { mode } = editGuardConfig();
   if (mode === 'off' || !isGuardActive()) return { block: false, allowed: [] };
 
   const rec = await readAllowlistRecord(workspaceRoot);
   const locked = await getEffectiveBoundaryLocked(workspaceRoot);
-  const allowed = locked ? await getEffectiveAllowlist(workspaceRoot) : [];
 
   if (!locked) {
     return { block: false, allowed: [] };
   }
 
-  if (isEditBypassed(rel)) return { block: false, allowed };
+  if (isEditBypassed(rel)) return { block: false, allowed: [] };
+
+  if (isDenybackLock(rec)) {
+    const denied = rec?.denied ?? [];
+    if (!denied.length) return { block: false, allowed: [] };
+    const under = pathIsUnderAllowlist(rel, denied);
+    if (under && consumeRetryWrite(rel)) return { block: false, allowed: denied };
+    return { block: under, allowed: denied, reason: under ? 'denied-path' : undefined };
+  }
+
+  const allowed = await getEffectiveAllowlist(workspaceRoot);
 
   if (isFullWorkspaceLock(rec)) {
     if (pathIsUnderAllowlist(rel, allowed)) return { block: false, allowed };
@@ -398,9 +413,11 @@ export async function enforceWriteGuard(
     lastWarnAt.set(rel, now);
     const noPasture = reason === 'no-pasture';
     void vscode.window.showErrorMessage(
-      noPasture
-        ? `horsewhip：未圈定，已还原 ${rel}。请让用户先在泳道挥鞭圈定。`
-        : `horsewhip：${rel} 在圈外，已自动还原。请让用户扩大圈定或授权。`,
+      reason === 'denied-path'
+        ? `horsewhip：${rel} 在 lkback 禁止列表内，已自动还原。`
+        : noPasture
+          ? `horsewhip：未圈定，已还原 ${rel}。请让用户先在泳道挥鞭圈定。`
+          : `horsewhip：${rel} 在圈外，已自动还原。请让用户扩大圈定或授权。`,
       '打开泳道',
     ).then((pick) => {
       if (pick === '打开泳道') void vscode.commands.executeCommand('horsewhip.showTimeline');

@@ -14,6 +14,7 @@ function renderVersionRulerHeader(g) {
   const loadedMaxCol = hw.maxLoadedUploadColumn(parsed);
   const pulseCol = hw.pulseColumn(parsed);
   const extent = hw.rulerExtent(parsed);
+  const { vMin, vMax } = hw.rulerColumnRange(parsed);
   const extendX = hw.versionColumnX(extent);
   const chromeG = g.append('g').attr('class', 'version-ruler');
 
@@ -25,7 +26,7 @@ function renderVersionRulerHeader(g) {
     .attr('height', rh + 2)
     .attr('fill', 'var(--bg)');
 
-  for (let v = 1; v <= extent; v += 1) {
+  for (let v = vMin; v <= vMax; v += 1) {
     const vx = hw.versionColumnX(v);
     const uploadCommit = parsed ? hw.commitAtUploadColumn(parsed, v) : null;
     const isFuture = v > loadedMaxCol;
@@ -114,9 +115,10 @@ function renderVersionRulerGrid(g, model, innerH) {
   const parsed = hw.state.parsed;
   const loadedMaxCol = hw.maxLoadedUploadColumn(parsed);
   const extent = hw.rulerExtent(parsed);
+  const { vMin, vMax } = hw.rulerColumnRange(parsed);
   const gridG = g.append('g').attr('class', 'version-ruler__grid');
 
-  for (let v = 1; v <= extent; v += 1) {
+  for (let v = vMin; v <= vMax; v += 1) {
     const vx = hw.versionColumnX(v);
     const uploadCommit = parsed ? hw.commitAtUploadColumn(parsed, v) : null;
     const isFuture = v > loadedMaxCol;

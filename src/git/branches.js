@@ -387,6 +387,52 @@ function isReachableFrom(ancestorHash, descendantHash, commitMap) {
   return false;
 }
 
+/** Checkout tip: current branch from git, else main/master, else log HEAD ref. */
+function resolveActiveHeadHash(commitMap, gitBranches, currentBranch) {
+  const commits = Object.values(commitMap || {});
+  const cur = String(currentBranch || '').trim();
+
+  if (cur && !/^detached/i.test(cur)) {
+    const tip = gitBranches?.find((b) => b.name === cur)?.hash;
+    if (tip && commitMap[tip]) return tip;
+    const curLower = cur.toLowerCase();
+    for (const c of commits) {
+      if ((c.refs || []).some((r) => hw.normalizeRefName(r).toLowerCase() === curLower)) {
+        return c.hash;
+      }
+    }
+  }
+
+  if (/^detached/i.test(cur)) {
+    const m = cur.match(/@?\s*([0-9a-f]{7,40})/i);
+    if (m) {
+      const resolved = hw.resolveCommitHash(m[1], commitMap);
+      if (resolved) return resolved.hash;
+    }
+  }
+
+  for (const c of commits) {
+    if ((c.refs || []).some((r) => /^HEAD\s*->/i.test(String(r)))) return c.hash;
+  }
+
+  return hw.resolveHeadHash(commits, commitMap, gitBranches || []);
+}
+
+function syncParsedActiveHead(parsed) {
+  if (!parsed?.commitMap) return;
+  parsed.activeHeadHash = hw.resolveActiveHeadHash(
+    parsed.commitMap,
+    hw.state.gitBranches,
+    hw.state.currentGitBranch,
+  );
+}
+
+function isOnMainBranch() {
+  const cur = String(hw.state.currentGitBranch || '').trim();
+  if (!cur || /^detached/i.test(cur)) return false;
+  return hw.isMainBranchName(cur);
+}
+
 Object.assign(hw, {
   branchRefNames,
   normalizeRefName,
@@ -405,4 +451,7 @@ Object.assign(hw, {
   collectBranchCommits,
   extractBranchName,
   isReachableFrom,
+  resolveActiveHeadHash,
+  syncParsedActiveHead,
+  isOnMainBranch,
 });

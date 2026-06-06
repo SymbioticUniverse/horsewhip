@@ -10,7 +10,10 @@ import {
   persistAllowlist,
   persistAppendOnlyAllowlist,
   persistDecoupleLock,
+  persistDenybackLock,
   persistIntentAllowlist,
+  mergeDenybackPaths,
+  removeDenybackPath,
   readAllowlistRecord,
   readEditBlocked,
   releaseAgentSession,
@@ -341,6 +344,128 @@ server.registerTool(
 );
 
 server.registerTool(
+  'horsewhip_lock_lkback',
+  {
+    description:
+      '反向锁（lkback）：指定路径只读，其余文件可自由修改。与 lock_paths 白名单相反。用于 /horsewhip-lkback。',
+    inputSchema: {
+      paths: z.array(z.string()).min(1),
+      task: z.string().optional(),
+      userText: z.string().optional(),
+    },
+  },
+  async ({ paths, task, userText }) => {
+    const root = workspaceOrThrow();
+    const rel = normalizeRelPaths(root, paths);
+    const scope = validateInitialLockPaths(rel);
+    if (!scope.ok) {
+      throw new Error(
+        JSON.stringify({
+          code: scope.code,
+          message: scope.message,
+          hints: scope.hints,
+          rejected: scope.rejected,
+        }),
+      );
+    }
+    const label = task ?? 'lkback 反向锁';
+    const record = await persistDenybackLock(root, { task: label, denied: scope.paths });
+    await startSessionAudit(root, {
+      task: label,
+      userText: userText ?? task ?? `反向锁禁止修改：${scope.paths.join(', ')}`,
+      mode: 'manual',
+    });
+    await appendSessionAuditEvent(root, {
+      type: 'intent_lock',
+      paths: scope.paths,
+      reason: `lkback 反向锁：${scope.paths.length} 个路径只读，其余可改`,
+    });
+    await writeMcpSignal(root, { type: 'lock', playWhip: false });
+    await writeBoundarySyncFromAllowlist(root, 'lock', { clearEditBlocked: true });
+    return textResult({
+      ok: true,
+      lockMode: 'denyback',
+      locked: true,
+      workspaceRoot: root,
+      denied: record.denied,
+      summary: `${scope.paths.length} 个文件只读；其余路径可自由修改`,
+      next: ['horsewhip_whip_ceremony phase=lock', '改除 denied 外的文件', 'horsewhip_record_write 记录写入'],
+    });
+  },
+);
+
+server.registerTool(
+  'horsewhip_add_denied',
+  {
+    description: 'lkback 模式：向 denied 列表追加禁止修改的路径（须已 lock_lkback）。',
+    inputSchema: {
+      paths: z.array(z.string()).min(1),
+      grantedBy: z.enum(['user', 'ai']).optional(),
+    },
+  },
+  async ({ paths, grantedBy }) => {
+    const root = workspaceOrThrow();
+    const rec = await readAllowlistRecord(root);
+    if (!rec?.locked || rec.lockMode !== 'denyback') {
+      throw new Error('Boundary is not in lkback mode. Call horsewhip_lock_lkback first.');
+    }
+    const rel = normalizeRelPaths(root, paths);
+    const scope = validateExpandPaths(rel);
+    if (!scope.ok) {
+      throw new Error(JSON.stringify({ code: scope.code, message: scope.message, rejected: scope.rejected }));
+    }
+    const record = await mergeDenybackPaths(root, scope.paths);
+    await appendSessionAuditEvent(root, {
+      type: 'user_expand',
+      paths: scope.paths,
+      reason: grantedBy === 'user' ? '用户同意追加禁止路径' : '追加 lkback denied',
+    });
+    await writeMcpSignal(root, { type: 'expand', playWhip: false, addedPaths: scope.paths });
+    await writeBoundarySyncFromAllowlist(root, 'expand', { clearEditBlocked: true });
+    return textResult({
+      ok: true,
+      lockMode: 'denyback',
+      denied: record?.denied ?? [],
+      added: scope.paths,
+    });
+  },
+);
+
+server.registerTool(
+  'horsewhip_remove_denied',
+  {
+    description: 'lkback 模式：从 denied 移除路径，恢复该文件可编辑（须用户同意）。',
+    inputSchema: {
+      path: z.string().min(1),
+      grantedBy: z.enum(['user', 'ai']).optional(),
+    },
+  },
+  async ({ path: filePath, grantedBy }) => {
+    const root = workspaceOrThrow();
+    const rec = await readAllowlistRecord(root);
+    if (!rec?.locked || rec.lockMode !== 'denyback') {
+      throw new Error('Boundary is not in lkback mode.');
+    }
+    const rel = normalizeRelPaths(root, [filePath])[0];
+    if (!rel) throw new Error('Invalid path');
+    const record = await removeDenybackPath(root, rel);
+    await appendSessionAuditEvent(root, {
+      type: 'user_expand',
+      paths: [rel],
+      reason: grantedBy === 'user' ? '用户同意解除反向锁' : 'remove_denied',
+    });
+    await writeBoundarySyncFromAllowlist(root, 'expand', { clearEditBlocked: true, retryWrite: true });
+    return textResult({
+      ok: true,
+      lockMode: 'denyback',
+      removed: rel,
+      denied: record?.denied ?? [],
+      locked: Boolean(record?.locked),
+    });
+  },
+);
+
+server.registerTool(
   'horsewhip_lock_paths',
   {
     description:
@@ -378,21 +503,6 @@ server.registerTool(
 );
 
 server.registerTool(
-  'horsewhip_unlock',
-  {
-    description: 'Clear boundary lock and allowlist.',
-    inputSchema: {},
-  },
-  async () => {
-    const root = workspaceOrThrow();
-    await persistAllowlist(root, [], false);
-    await writeMcpSignal(root, { type: 'unlock', playWhip: false });
-    await writeBoundarySyncFromAllowlist(root, 'unlock', { clearEditBlocked: true });
-    return textResult({ ok: true, workspaceRoot: root, locked: false, allowed: [] });
-  },
-);
-
-server.registerTool(
   'horsewhip_get_boundary',
   {
     description: 'Read current allowlist, lock state, and recent edit-blocked marker.',
@@ -404,11 +514,14 @@ server.registerTool(
     const editBlocked = await readEditBlocked(root);
     const sessionAudit = await loadSessionAudit(root);
     const full = record?.lockMode === 'full' || record?.mode === 'append-only';
+    const denyback = record?.lockMode === 'denyback';
     const locked =
-      Boolean(record?.locked) && (full || (record?.allowed?.length ?? 0) > 0);
+      Boolean(record?.locked) &&
+      (full || denyback || (record?.allowed?.length ?? 0) > 0);
     return textResult({
       workspaceRoot: root,
       allowed: record?.allowed ?? [],
+      denied: record?.denied ?? [],
       locked,
       lockMode: record?.lockMode ?? 'pasture',
       mode: record?.mode ?? (record?.lockMode === 'full' ? 'append-only' : 'pasture'),
@@ -441,6 +554,11 @@ server.registerTool(
     const rec = await readAllowlistRecord(root);
     if (!rec?.locked) {
       throw new Error('Boundary is not locked. Call horsewhip_lock_intent or horsewhip_lock_paths first.');
+    }
+    if (rec.lockMode === 'denyback') {
+      throw new Error(
+        'lkback 反向锁模式请用 horsewhip_add_denied 或 horsewhip_remove_denied，不要用 expand_boundary。',
+      );
     }
     const rel = normalizeRelPaths(root, paths);
     const resolved = resolveExpandPaths(root, rel);
@@ -552,10 +670,11 @@ server.registerTool(
     const root = workspaceOrThrow();
     const rec = await readAllowlistRecord(root);
     if (!rec?.locked) {
-      throw new Error('Boundary is not locked. Call horsewhip_lock_append_only, horsewhip_lock_decouple, or horsewhip_lock_intent first.');
+      throw new Error('Boundary is not locked. Call horsewhip_lock_append_only, horsewhip_lock_decouple, horsewhip_lock_lkback, or horsewhip_lock_intent first.');
     }
     const full = rec.lockMode === 'full' || rec.mode === 'append-only';
-    if (!full && !(rec.allowed?.length ?? 0)) {
+    const denyback = rec.lockMode === 'denyback';
+    if (!full && !denyback && !(rec.allowed?.length ?? 0)) {
       throw new Error('Boundary is not locked. Lock before recording writes.');
     }
     const rel = normalizeRelPaths(root, [filePath])[0];
@@ -566,16 +685,31 @@ server.registerTool(
       return rel === p;
     });
     let permitted = pathAllowed;
-    if (full && !permitted) {
+    if (denyback) {
+      const denied = rec.denied ?? [];
+      const isDenied = denied.some((a) => {
+        const p = a.replace(/\\/g, '/').replace(/^\.\/+/, '');
+        if (p.endsWith('/')) return rel === p.slice(0, -1) || rel.startsWith(p);
+        return rel === p;
+      });
+      permitted = !isDenied;
+    } else if (full && !permitted) {
       permitted = !(await gitIsTrackedPath(root, rel));
     }
     if (!permitted) {
       throw new Error(
         JSON.stringify({
-          code: full ? 'full_lock_tracked' : 'outside_pasture',
+          code: denyback ? 'denied_path' : full ? 'full_lock_tracked' : 'outside_pasture',
           file: rel,
           allowed: rec.allowed,
-          hint: full ? (rec.mode === 'append-only' ? '新建文件 OK；改老文件需 unlock_file' : '新建文件 OK；改老文件需 expand_boundary') : undefined,
+          denied: rec.denied,
+          hint: denyback
+            ? '该路径在 lkback denied 内，禁止修改；其余文件 OK'
+            : full
+              ? rec.mode === 'append-only'
+                ? '新建文件 OK；改老文件需 unlock_file'
+                : '新建文件 OK；改老文件需 expand_boundary'
+              : undefined,
         }),
       );
     }

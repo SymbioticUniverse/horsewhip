@@ -9,13 +9,31 @@ const LOG_ARGS = ['log', '--all', '--name-only', `--pretty=format:${LOG_FORMAT}`
 export type GitBranchRef = { name: string; hash: string };
 
 export async function fetchGitLog(cwd: string, maxCount = 200): Promise<string> {
-  const args = [...LOG_ARGS, `-${maxCount}`];
+  const count = Math.max(1, Math.trunc(maxCount || 200));
+  const args = [...LOG_ARGS, `-${count}`];
   const { stdout } = await execFileAsync('git', args, {
     cwd,
     maxBuffer: 16 * 1024 * 1024,
     timeout: 120_000,
   });
   return stdout.trim();
+}
+
+/** HEAD + commit count — timeline reload only when history actually changed. */
+export async function getGitTimelineFingerprint(cwd: string): Promise<string> {
+  try {
+    const { stdout: head } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd,
+      timeout: 10_000,
+    });
+    const { stdout: count } = await execFileAsync('git', ['rev-list', '--count', 'HEAD'], {
+      cwd,
+      timeout: 15_000,
+    });
+    return `${head.trim()}:${count.trim()}`;
+  } catch {
+    return '';
+  }
 }
 
 /** All local branch tips (refs/heads). */
@@ -262,6 +280,38 @@ export async function getGitConfig(cwd: string, key: string): Promise<string> {
 /** Set repo-local git config (does not touch --global). */
 export async function setLocalGitConfig(cwd: string, key: string, value: string): Promise<void> {
   await execFileAsync('git', ['config', key, value], { cwd, timeout: 10_000 });
+}
+
+export type GitAuthorIdentity = {
+  name: string;
+  email: string;
+  configured: boolean;
+};
+
+/** Effective user.name / user.email (local then global). */
+export async function getGitAuthorIdentity(cwd: string): Promise<GitAuthorIdentity> {
+  const name = await getGitConfig(cwd, 'user.name');
+  const email = await getGitConfig(cwd, 'user.email');
+  return {
+    name,
+    email,
+    configured: Boolean(name.trim() && email.trim()),
+  };
+}
+
+/** Write repo-local author identity (does not touch --global). */
+export async function ensureLocalGitAuthorIdentity(
+  cwd: string,
+  name: string,
+  email: string,
+): Promise<void> {
+  const n = name.trim();
+  const e = email.trim();
+  if (!n || !e) {
+    throw new Error('Git author name and email are required.');
+  }
+  await setLocalGitConfig(cwd, 'user.name', n);
+  await setLocalGitConfig(cwd, 'user.email', e);
 }
 
 export function isAuthorIdentityError(err: unknown): boolean {

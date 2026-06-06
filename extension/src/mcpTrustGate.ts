@@ -182,6 +182,6 @@ export function mcpTrustBlockSummary(check: AgentSetupCheck): string {
     'MCP 完整性校验失败 — 已阻断',
     formatAgentSetupReport(check),
     '',
-    '修复：Horsewhip: 配置 Agent（MCP + Skill）→ 重载窗口',
+    '修复：Horsewhip: 配置 Agent →（Cursor 可选）npm run setup:agent → 重载窗口',
   ].join('\n');
 }

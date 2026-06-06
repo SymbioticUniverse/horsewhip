@@ -23,10 +23,13 @@ export async function readMcpBoundaryViewState(
   setBoundaryAllowlistWorkspaceRoot(workspaceRoot);
   await reloadBoundaryFromDisk(workspaceRoot);
   const rec = await readAllowlistRecord(workspaceRoot);
-  const files = [...new Set((rec?.allowed ?? []).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b),
-  );
-  const locked = Boolean(rec?.locked) && (rec?.lockMode === 'full' || files.length > 0);
+  const files =
+    rec?.lockMode === 'denyback'
+      ? [...new Set((rec?.denied ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+      : [...new Set((rec?.allowed ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const locked =
+    Boolean(rec?.locked) &&
+    (rec?.lockMode === 'full' || rec?.lockMode === 'denyback' || files.length > 0);
   const viaMcp = isMcpDiskLock(rec);
   const panelReadOnly = viaMcp && locked && isMcpAgentPanelReadOnly(rec);
   return { files, locked, viaMcp, panelReadOnly };

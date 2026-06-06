@@ -20,8 +20,10 @@ function visibleColumnRange() {
     ? (hw.headMainlineVersion(hw.state.parsed) || hw.headColumn(hw.state.parsed))
     : 1;
   const pad = hw.CONFIG.COLUMN_VIEW_OVERSCAN;
+  const rawVMin = Math.min(rawMin, headCol) - pad;
   return {
-    vMin: Math.min(rawMin, headCol) - pad,
+    // Always build C1 nodes even when panned to HEAD (oldest commit must not vanish).
+    vMin: Math.min(rawVMin, 1),
     vMax: Math.max(rawMax, headCol) + pad,
     headCol,
   };
@@ -318,26 +320,41 @@ function nudgeZoom(factor) {
 }
 
 function updatePaginationUI(parsed) {
-  if (!hw.els.largeWarn || !parsed) return;
-  const loaded = parsed.loadedCommitCount ?? parsed.commits.length;
-  const total = parsed.totalCommitsInLog ?? loaded;
-  if (total <= hw.CONFIG.COMMIT_PAGE_SIZE && loaded >= total) {
-    hw.els.largeWarn.hidden = true;
+  const pager = hw.els.commitPager;
+  const label = hw.els.commitPageLabel;
+  const btnOlder = hw.els.btnCommitPageOlder;
+  const btnNewer = hw.els.btnCommitPageNewer;
+  if (!parsed) {
+    if (pager) pager.hidden = true;
     return;
   }
-  if (hw.els.largeWarnText) {
-    hw.els.largeWarnText.textContent = total > loaded
-      ? `已加载 ${loaded}/${total} commits（分页）`
-      : `${total} commits`;
+  const total = parsed.totalCommitsInLog ?? parsed.commits.length;
+  const pageIndex = parsed.commitPageIndex ?? hw.state.commitPageIndex ?? 0;
+  const pageCount = parsed.commitPageCount ?? hw.maxCommitPageIndex(total) + 1;
+  const loaded = parsed.loadedCommitCount ?? parsed.commits.length;
+  const cRange = parsed.globalColStart && parsed.globalColEnd
+    ? ` · C${parsed.globalColStart}–C${parsed.globalColEnd}`
+    : '';
+  const show = total > hw.commitPageSize() || pageIndex > 0;
+  const onHeadPage = hw.isHeadCommitPage(pageIndex, total);
+
+  if (pager) pager.hidden = !show;
+  if (label) {
+    label.textContent = `第 ${pageIndex + 1}/${pageCount} 页 · 本页 ${loaded} 版${cRange}${onHeadPage ? ' · 含 HEAD' : ''}`;
   }
-  if (hw.els.btnLoadMoreCommits) {
-    const canMore = loaded < total;
-    hw.els.btnLoadMoreCommits.hidden = !canMore;
-    hw.els.btnLoadMoreCommits.textContent = canMore
-      ? `+${Math.min(hw.CONFIG.COMMIT_PAGE_STEP, total - loaded)}`
-      : '';
+  if (btnNewer) {
+    btnNewer.disabled = pageIndex <= 0;
+    btnNewer.title = pageIndex <= 0 ? '已在最旧一页 (C1 起)' : '上一页（更旧，如 C1–C50）';
   }
-  hw.els.largeWarn.hidden = false;
+  if (btnOlder) {
+    btnOlder.disabled = pageIndex >= pageCount - 1;
+    btnOlder.title = pageIndex >= pageCount - 1 ? '已在最新一页 (含 HEAD)' : '下一页（更新，如 C51–C100）';
+  }
+
+  const legacy = hw.els.btnLoadMoreCommits;
+  if (legacy) {
+    legacy.hidden = true;
+  }
 }
 
 function versionX(columnV) {

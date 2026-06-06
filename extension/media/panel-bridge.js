@@ -34,6 +34,11 @@
       if (!vscode) return;
       vscode.postMessage({ type: 'setGuardActive', active: Boolean(active) });
     },
+    notifyCommitFetchLimit(limit) {
+      if (!vscode) return;
+      const n = Math.max(60, Math.trunc(Number(limit) || 0));
+      if (n > 0) vscode.postMessage({ type: 'commitLoadLimit', limit: n });
+    },
   };
 
   function wirePreviewButtons() {
@@ -49,6 +54,15 @@
   function hideCommitPrompt() {
     const el = document.getElementById('commit-prompt');
     if (el) el.hidden = true;
+  }
+
+  function cancelCommitPrompt() {
+    hideCommitPrompt();
+    setCommitInputsDisabled(false);
+    const msgEl = document.getElementById('commit-message');
+    if (msgEl instanceof HTMLInputElement) msgEl.value = '';
+    const err = document.getElementById('commit-error');
+    if (err) err.textContent = '';
   }
 
   function setCommitInputsDisabled(disabled) {
@@ -139,6 +153,68 @@
       el.hidden = false;
       if (msgEl instanceof HTMLInputElement) msgEl.focus();
     }
+  }
+
+  function openRepoInitWizard(prefill) {
+    const nameEl = document.getElementById('init-author-name');
+    const emailEl = document.getElementById('init-author-email');
+    const errEl = document.getElementById('init-author-error');
+    const descEl = document.getElementById('init-author-desc');
+    if (nameEl instanceof HTMLInputElement) nameEl.value = prefill?.authorName || '';
+    if (emailEl instanceof HTMLInputElement) emailEl.value = prefill?.authorEmail || '';
+    if (errEl) errEl.textContent = '';
+    if (descEl) {
+      descEl.textContent = prefill?.onboarding
+        ? '配置提交者身份后将继续设置 .gitignore。仅写入本仓库 .git/config。'
+        : '配置提交者身份，仅写入本仓库 .git/config，便于软著与归属核对。';
+    }
+    const el = document.getElementById('repo-init-wizard');
+    if (el) {
+      el.hidden = false;
+      if (nameEl instanceof HTMLInputElement && !nameEl.value.trim()) nameEl.focus();
+      else if (emailEl instanceof HTMLInputElement) emailEl.focus();
+    }
+  }
+
+  function hideRepoInitWizard() {
+    const el = document.getElementById('repo-init-wizard');
+    if (el) el.hidden = true;
+  }
+
+  function wireRepoInitWizard() {
+    const btn = document.getElementById('init-author-save');
+    if (!btn || !vscode) return;
+
+    const submit = () => {
+      const nameEl = document.getElementById('init-author-name');
+      const emailEl = document.getElementById('init-author-email');
+      const errEl = document.getElementById('init-author-error');
+      const name = nameEl instanceof HTMLInputElement ? nameEl.value.trim() : '';
+      const email = emailEl instanceof HTMLInputElement ? emailEl.value.trim() : '';
+      if (!name) {
+        if (errEl) errEl.textContent = '请填写 Git 提交者姓名';
+        if (nameEl instanceof HTMLInputElement) nameEl.focus();
+        return;
+      }
+      if (!email) {
+        if (errEl) errEl.textContent = '请填写 Git 提交者邮箱';
+        if (emailEl instanceof HTMLInputElement) emailEl.focus();
+        return;
+      }
+      if (errEl) errEl.textContent = '';
+      btn.disabled = true;
+      vscode.postMessage({ type: 'saveGitAuthorIdentity', authorName: name, authorEmail: email });
+    };
+
+    btn.addEventListener('click', submit);
+    ['init-author-name', 'init-author-email'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') submit();
+        });
+      }
+    });
   }
 
   function openGithubUrl(url) {
@@ -294,11 +370,7 @@
       if (vscode) {
         vscode.postMessage({ type: 'requestOpenCommitDialog' });
       } else {
-        showCommitPrompt({
-          mode: 'quick',
-          authorName: lastRepoStatus?.authorName,
-          authorEmail: lastRepoStatus?.authorEmail,
-        });
+        showCommitPrompt({ mode: 'quick' });
       }
     });
 
@@ -314,6 +386,7 @@
 
   function wireCommitPrompt() {
     const btn = document.getElementById('btn-commit');
+    const cancelBtn = document.getElementById('btn-commit-cancel');
     if (!btn || !vscode) return;
 
     const submit = () => {
@@ -335,10 +408,15 @@
     };
 
     btn.addEventListener('click', submit);
+    cancelBtn?.addEventListener('click', cancelCommitPrompt);
     COMMIT_INPUT_IDS.forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
         el.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            cancelCommitPrompt();
+            return;
+          }
           if (e.key === 'Enter') submit();
         });
       }
@@ -582,17 +660,17 @@
     if (desc) desc.textContent = text || '请重新加载窗口（命令面板：Developer: Reload Window）';
   }
 
-  function applyTimelineLog(log) {
+  function applyTimelineLog(log, refresh) {
     if (!window.HorsewhipApp) {
-      pendingAppMessages.push({ type: 'loadLog', log });
+      pendingAppMessages.push({ type: 'loadLog', log, refresh: Boolean(refresh) });
       return;
     }
     bootPhase = 'rendering';
     clearGitSyncTimer();
     hideCommitPrompt();
-    setGraphEmptyStatus('正在解析并绘制泳道…');
+    if (!refresh) setGraphEmptyStatus('正在解析并绘制泳道…');
     try {
-      window.HorsewhipApp.loadLog(log);
+      window.HorsewhipApp.loadLog(log, { refresh: Boolean(refresh) });
       bootPhase = 'done';
       hideGraphEmpty();
     } catch (err) {
@@ -600,9 +678,9 @@
     }
   }
 
-  function loadLogFromUri(uri) {
+  function loadLogFromUri(uri, refresh) {
     bootPhase = 'rendering';
-    setGraphEmptyStatus('正在读取 git log…');
+    if (!refresh) setGraphEmptyStatus('正在读取 git log…');
     fetch(uri)
       .then((r) => {
         if (!r.ok) throw new Error(`读取 log 失败（HTTP ${r.status}）`);
@@ -610,7 +688,7 @@
       })
       .then((log) => {
         if (!log?.trim()) throw new Error('git log 为空');
-        applyTimelineLog(log);
+        applyTimelineLog(log, refresh);
       })
       .catch((err) => {
         showGraphBootError(err?.message || String(err));
@@ -628,11 +706,11 @@
     if (!window.HorsewhipApp) return false;
 
     if (msg.type === 'loadLog' && msg.log) {
-      applyTimelineLog(msg.log);
+      applyTimelineLog(msg.log, msg.refresh);
       return true;
     }
     if (msg.type === 'loadLogUri' && msg.uri) {
-      loadLogFromUri(msg.uri);
+      loadLogFromUri(msg.uri, msg.refresh);
       return true;
     }
     if (msg.type === 'loadDemo') {
@@ -673,9 +751,9 @@
     while (pendingAppMessages.length) {
       const msg = pendingAppMessages.shift();
       if (msg.type === 'loadLog' && msg.log) {
-        applyTimelineLog(msg.log);
+        applyTimelineLog(msg.log, msg.refresh);
       } else if (msg.type === 'loadLogUri' && msg.uri) {
-        loadLogFromUri(msg.uri);
+        loadLogFromUri(msg.uri, msg.refresh);
       } else if (window.HorsewhipApp) {
         dispatchToHorsewhipApp(msg);
       } else {
@@ -806,6 +884,30 @@
       return;
     }
 
+    if (msg.type === 'openRepoInitWizard') {
+      openRepoInitWizard({
+        authorName: msg.authorName,
+        authorEmail: msg.authorEmail,
+        onboarding: Boolean(msg.onboarding),
+      });
+      return;
+    }
+
+    if (msg.type === 'repoInitWizardDone') {
+      hideRepoInitWizard();
+      const btn = document.getElementById('init-author-save');
+      if (btn instanceof HTMLButtonElement) btn.disabled = false;
+      return;
+    }
+
+    if (msg.type === 'repoInitWizardError') {
+      const errEl = document.getElementById('init-author-error');
+      if (errEl) errEl.textContent = msg.error || '保存失败';
+      const btn = document.getElementById('init-author-save');
+      if (btn instanceof HTMLButtonElement) btn.disabled = false;
+      return;
+    }
+
     if (msg.type === 'commitStarted') {
       const btn = document.getElementById('btn-commit');
       if (btn instanceof HTMLButtonElement) {
@@ -869,7 +971,7 @@
         pendingAppMessages.push(msg);
         return;
       }
-      loadLogFromUri(msg.uri);
+      loadLogFromUri(msg.uri, msg.refresh);
       return;
     }
 
@@ -892,6 +994,7 @@
   function boot() {
     wirePreviewButtons();
     wireCommitPrompt();
+    wireRepoInitWizard();
     wireGuardBar();
     wirePluginBar();
     wireIgnoreManager();
@@ -907,6 +1010,7 @@
   if (startHostIfReady()) {
     wirePreviewButtons();
     wireCommitPrompt();
+    wireRepoInitWizard();
     wireGuardBar();
     wirePluginBar();
     wireIgnoreManager();

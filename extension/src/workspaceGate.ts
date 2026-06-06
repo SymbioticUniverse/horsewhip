@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { isGitRepository, gitInit } from './gitRunner';
+import { isGitRepository, gitInit, ensureLocalGitAuthorIdentity, getGitAuthorIdentity } from './gitRunner';
 
 export type GateReason = 'no-folder' | 'no-git';
 
@@ -68,6 +68,31 @@ export async function ensureWorkspaceReady(): Promise<string | undefined> {
       await gitInit(root);
       const again = await isGitRepository(root);
       if (again) {
+        const identity = await getGitAuthorIdentity(root);
+        if (!identity.configured) {
+          const name = await vscode.window.showInputBox({
+            title: 'Git 提交者身份（仅本仓库）',
+            prompt: '姓名',
+            placeHolder: '例如：张三',
+            ignoreFocusOut: true,
+          });
+          if (!name?.trim()) {
+            vscode.window.showWarningMessage('未配置 Git 提交者身份。请在 Horsewhip 面板完成初始化向导。');
+            return root;
+          }
+          const email = await vscode.window.showInputBox({
+            title: 'Git 提交者身份（仅本仓库）',
+            prompt: '邮箱',
+            placeHolder: 'you@example.com',
+            ignoreFocusOut: true,
+            validateInput: (value) => (value.includes('@') ? undefined : '请输入有效邮箱'),
+          });
+          if (!email?.trim()) {
+            vscode.window.showWarningMessage('未配置 Git 提交者身份。请在 Horsewhip 面板完成初始化向导。');
+            return root;
+          }
+          await ensureLocalGitAuthorIdentity(root, name, email);
+        }
         vscode.window.showInformationMessage('Git 仓库已初始化 — 正在加载 Horsewhip…');
         return root;
       }

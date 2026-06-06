@@ -11,12 +11,15 @@ const CONFIG = {
   LANE_HEIGHT: 31,
   /** 最底泳道 Vn 标签在节点下方，需额外可滚动高度 */
   LANE_BOTTOM_PAD: 22,
-  FUTURE_COLUMNS: 120,
-  RULER_PRESET: 100,
-  RULER_EXPAND_THRESHOLD: 70,
-  RULER_EXPAND_TO: 200,
-  COMMIT_PAGE_SIZE: 100,
-  COMMIT_PAGE_STEP: 100,
+  FUTURE_COLUMNS: 48,
+  RULER_PRESET: 48,
+  /** Extra empty C columns past loaded history (ruler/grid only). */
+  RULER_FUTURE_PAD: 12,
+  /** 单页最多解析/绘制的版本数（离散分页，不累积上一页） */
+  COMMIT_PAGE_SIZE: 50,
+  /** Skip staggered SVG entrance when loaded commits exceed this. */
+  GRAPH_ENTRANCE_MAX_COMMITS: 40,
+  GRAPH_ENTRANCE_MAX_ELEMENTS: 72,
   COLUMN_VIEW_OVERSCAN: 4,
   ZOOM_MIN: 0.45,
   ZOOM_MAX: 2.2,

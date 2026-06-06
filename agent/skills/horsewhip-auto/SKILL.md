@@ -26,7 +26,7 @@ Same boundary rules as `/horsewhip` (intent lock + tiered pasture + inline overr
 4. Implement inside pasture + call `horsewhip_record_write({ path })` after each write
 5. **`horsewhip_finish_auto({ summary, message })`** — commit only after guard passes  
    - `message` should be one line aligned with the task, e.g. `feat: ...`
-6. Optional `horsewhip_unlock`
+6. Global unlock: **user only** — `/horsewhip-unlock` + VS Code `horsewhip.globalUnlock`
 
 Optional split flow: `horsewhip_task_complete` then `horsewhip_auto_commit({ message })`.
 

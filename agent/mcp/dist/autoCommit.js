@@ -55,11 +55,25 @@ export async function fetchWorkingTreeChangedFiles(workspaceRoot) {
 function isFullOrAppendOnly(rec) {
     return rec.lockMode === 'full' || rec.mode === 'append-only';
 }
+function isDenyback(rec) {
+    return rec.lockMode === 'denyback';
+}
+function pathIsDenied(rel, denied) {
+    return pathIsUnderAllowlist(rel, denied);
+}
 export async function partitionCommittablePaths(workspaceRoot, rec, changed) {
     const allowed = rec.allowed ?? [];
+    const denied = rec.denied ?? [];
     const committable = [];
     const blocked = [];
     for (const rel of changed) {
+        if (isDenyback(rec)) {
+            if (pathIsDenied(rel, denied))
+                blocked.push(rel);
+            else
+                committable.push(rel);
+            continue;
+        }
         if (isFullOrAppendOnly(rec)) {
             if (pathIsUnderAllowlist(rel, allowed)) {
                 committable.push(rel);

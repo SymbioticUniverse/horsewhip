@@ -2,7 +2,7 @@
   "name": "horsewhip",
   "displayName": "Horsewhip",
   "description": "File-lane timeline + dual whip guards: aim on graph, instant revert on illegal writes, boundary metadata in .git/horsewhip—expand fence in UI before editing outside.",
-  "version": "3.1.5",
+  "version": "3.2.2",
   "publisher": "horsewhip",
   "license": "AGPL-3.0-or-later",
   "icon": "media/horsewhip-icon-128.png",
@@ -83,6 +83,11 @@
         "icon": "$(git-commit)"
       },
       {
+        "command": "horsewhip.globalUnlock",
+        "title": "Horsewhip: 全局解锁",
+        "icon": "$(unlock)"
+      },
+      {
         "command": "horsewhip.checkBoundary",
         "title": "Horsewhip: 检查边界（守门）",
         "icon": "$(shield)"
@@ -104,7 +109,7 @@
       },
       {
         "command": "horsewhip.setupAgent",
-        "title": "Horsewhip: 配置 Agent（MCP + Skill）",
+        "title": "Horsewhip: 配置 Agent",
         "icon": "$(server-process)"
       },
       {
@@ -129,12 +134,12 @@
         "horsewhip.agent.validateOnOpen": {
           "type": "boolean",
           "default": true,
-          "description": "打开 Git 工作区时检查 Agent（MCP）配置是否与当前插件版本一致；不一致时提示重新配置。"
+          "description": "打开 Git 工作区时检查 Agent 配置（.git/horsewhip/ 与赤兔 .mcp.json）是否与当前插件版本一致；不一致时提示重新配置。"
         },
         "horsewhip.agent.autoFixOnUpgrade": {
           "type": "boolean",
           "default": true,
-          "description": "插件升级后若 MCP 配置过期（路径/版本/哈希），自动重写 .mcp.json 与 Skill，并提示重载窗口。"
+          "description": "插件升级后若 Agent 或赤兔 MCP 配置过期，自动重写 .git/horsewhip/ 与 .mcp.json 并提示重载窗口。"
         },
         "horsewhip.agent.focusPanelOnMcpLock": {
           "type": "boolean",

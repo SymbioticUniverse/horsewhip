@@ -41,10 +41,10 @@
 | # | 操作 |
 |:-:|------|
 | 1 | **VS Code** → 扩展市场搜 **Horsewhip** → 安装 → 重载 |
-| 2 | 打开业务 Git 项目 → **配置 Agent**（或复制「一句话配置指令」给 AI）→ 重载 |
-| 3 | Vibecode / Cursor **MCP 设置**里确认 `horsewhip` 已启用 |
+| 2 | 打开业务 Git 项目 → **配置 Agent**（插件写 `.git/horsewhip/` + 赤兔 `.mcp.json`）→ 重载 |
+| 3 | 若用 Cursor 斜杠命令，可选 `npm run setup:agent` 写入 `.cursor` Skill |
 
-插件 VSIX **内嵌 MCP + Skill + /horsewhip 命令**（与插件版本一致），无需 clone 本仓。侧栏可 **复制一句话配置指令** 粘贴给 AI。
+插件 VSIX **内嵌 MCP + Skill**。插件写入 **赤兔 `.mcp.json`（alwaysLoad）**；**不**写入 `.cursor` / `.claude` Skill。Cursor 侧可选 `npm run setup:agent`。
 
 **备选（开发者 / CI）：** 在本仓库执行 `npm run setup:agent -- --project /path/to/your-app`，或指定扩展目录：
 
@@ -54,7 +54,7 @@ cd horsewhip && npm run build:extension
 npm run setup:agent -- --project /path/to/your-app --from-extension ./extension
 ```
 
-脚本会写入 **`.cursor/mcp.json`（Cursor/Vibecode）** 与 **`.mcp.json`（Claude Code）**、复制 Skill。Claude 排错见 [docs/claude-code.md](./docs/claude-code.md)。分发架构见 [docs/trust-model.md §8](./docs/trust-model.md#8-mcp-分发已知弱点与目标形态)。
+脚本会写入 **`.cursor/mcp.json`（Cursor）**、Skill、斜杠命令；也会合并 **`.mcp.json`**（与插件一致）。赤兔用户通常只需插件「配置 Agent」。Claude 排错见 [docs/claude-code.md](./docs/claude-code.md)。
 
 `.git/horsewhip/` 为本地守门数据，**勿提交**到业务仓库。
 

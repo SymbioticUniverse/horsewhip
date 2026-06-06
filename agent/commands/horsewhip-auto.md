@@ -12,6 +12,6 @@ User suffix **`-auto`** = authorize **automatic git commit** on finish (pre-comm
 2. `horsewhip_lock_intent` lock + `horsewhip_whip_ceremony` lock
 3. Edit only inside the boundary + `horsewhip_record_write`
 4. **`horsewhip_finish_auto({ summary, message })`**
-5. Optional `horsewhip_unlock`
+5. User global unlock: `/horsewhip-unlock` → VS Code **Horsewhip: 全局解锁**
 
 Task = text after the command.

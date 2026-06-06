@@ -23,9 +23,9 @@ export class HorsewhipLauncherProvider implements vscode.TreeDataProvider<vscode
     open.description = '全屏时间线';
     open.command = { command: 'horsewhip.open', title: '打开 Horsewhip 工作区' };
 
-    const agent = new vscode.TreeItem('配置 Agent（MCP + Skill）', vscode.TreeItemCollapsibleState.None);
+    const agent = new vscode.TreeItem('配置 Agent', vscode.TreeItemCollapsibleState.None);
     agent.iconPath = new vscode.ThemeIcon('server-process');
-    agent.description = '完整版 · Vibecode / Claude';
+    agent.description = '仅 .git/horsewhip · CLI 配 Cursor/Claude';
     agent.command = { command: 'horsewhip.setupAgent', title: '配置 Agent' };
 
     const record = new vscode.TreeItem('守护记录', vscode.TreeItemCollapsibleState.None);

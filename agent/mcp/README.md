@@ -57,7 +57,7 @@ npm start   # stdio MCP
     "horsewhip": {
       "command": "node",
       "args": ["/ABS/PATH/horsewhip/agent/mcp/dist/index.js"],
-      "env": { "HORSEWHIP_WORKSPACE": "${CLAUDE_PROJECT_DIR}" },
+      "env": { "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}" },
       "alwaysLoad": true
     }
   }

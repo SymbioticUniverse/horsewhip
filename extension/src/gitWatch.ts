@@ -15,7 +15,7 @@ export function watchGitRepository(cwd: string, onChange: () => void): vscode.Di
   let timer: ReturnType<typeof setTimeout> | undefined;
   const fire = () => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => onChange(), 250);
+    timer = setTimeout(() => onChange(), 500);
   };
 
   const resolveGitDir = (): string => {

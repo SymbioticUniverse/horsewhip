@@ -33,8 +33,13 @@ export async function releaseAgentSession(workspaceRoot) {
     const rec = await readAllowlistRecord(workspaceRoot);
     if (!rec?.locked)
         return;
-    if (rec.lockMode !== 'full' && rec.mode !== 'append-only' && !(rec.allowed?.length ?? 0))
+    if (rec.lockMode !== 'full' &&
+        rec.lockMode !== 'denyback' &&
+        rec.mode !== 'append-only' &&
+        !(rec.allowed?.length ?? 0) &&
+        !(rec.denied?.length ?? 0)) {
         return;
+    }
     const file = allowlistFilePath(workspaceRoot);
     const payload = {
         ...rec,
@@ -142,6 +147,69 @@ export async function persistDecoupleLock(workspaceRoot, input = {}) {
     await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
     return payload;
 }
+/** 反向锁（lkback）：`denied` 内只读，其余文件可自由修改。 */
+export async function persistDenybackLock(workspaceRoot, input) {
+    const file = allowlistFilePath(workspaceRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const sortedDenied = [...new Set(input.denied.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const at = new Date().toISOString();
+    const payload = {
+        version: 4,
+        updatedAt: at,
+        allowed: [],
+        denied: sortedDenied,
+        locked: true,
+        guardActive: true,
+        lockSource: 'mcp',
+        agentSessionActive: true,
+        lockMode: 'denyback',
+        task: input.task ?? 'lkback 反向锁',
+        frozenAt: at,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
+export async function mergeDenybackPaths(workspaceRoot, addedPaths) {
+    const rec = await readAllowlistRecord(workspaceRoot);
+    if (!rec?.locked || rec.lockMode !== 'denyback')
+        return null;
+    const merged = [...new Set([...(rec.denied ?? []), ...addedPaths])].sort((a, b) => a.localeCompare(b));
+    const file = allowlistFilePath(workspaceRoot);
+    const payload = {
+        ...rec,
+        version: 4,
+        updatedAt: new Date().toISOString(),
+        denied: merged,
+        locked: true,
+    };
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
+export async function removeDenybackPath(workspaceRoot, pathToRemove) {
+    const rec = await readAllowlistRecord(workspaceRoot);
+    if (!rec?.locked || rec.lockMode !== 'denyback')
+        return null;
+    const norm = pathToRemove.replace(/\\/g, '/').replace(/^\.\/+/, '');
+    const next = (rec.denied ?? []).filter((p) => {
+        const n = p.replace(/\\/g, '/').replace(/^\.\/+/, '');
+        return n !== norm;
+    });
+    const file = allowlistFilePath(workspaceRoot);
+    const payload = {
+        ...rec,
+        version: 4,
+        updatedAt: new Date().toISOString(),
+        denied: next,
+        locked: next.length > 0 ? true : undefined,
+        lockMode: next.length > 0 ? 'denyback' : undefined,
+    };
+    if (!next.length) {
+        await clearAllowlistRecord(workspaceRoot);
+        return null;
+    }
+    await fs.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
 /** 追加模式：默认全锁已有文件，允许新建，解锁的老文件才可改。 */
 export async function persistAppendOnlyAllowlist(workspaceRoot, input) {
     const file = allowlistFilePath(workspaceRoot);
@@ -206,10 +274,16 @@ export async function writeBoundarySync(workspaceRoot, payload) {
 }
 export async function writeBoundarySyncFromAllowlist(workspaceRoot, action, options = {}) {
     const rec = await readAllowlistRecord(workspaceRoot);
-    const lockMode = rec?.lockMode === 'full' ? 'full' : 'pasture';
+    const lockMode = rec?.lockMode === 'full' ? 'full' : rec?.lockMode === 'denyback' ? 'denyback' : 'pasture';
     const mode = rec?.mode === 'append-only' ? 'append-only' : 'pasture';
     const allowed = [...new Set((rec?.allowed ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const locked = Boolean(rec?.locked) && (lockMode === 'full' || mode === 'append-only' || allowed.length > 0);
+    const denied = [...new Set((rec?.denied ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const locked = Boolean(rec?.locked) &&
+        (lockMode === 'full' ||
+            lockMode === 'denyback' ||
+            mode === 'append-only' ||
+            allowed.length > 0 ||
+            denied.length > 0);
     await writeBoundarySync(workspaceRoot, {
         source: 'mcp',
         action,
@@ -217,6 +291,7 @@ export async function writeBoundarySyncFromAllowlist(workspaceRoot, action, opti
         mode,
         locked,
         allowed,
+        denied: denied.length ? denied : undefined,
         clearEditBlocked: options.clearEditBlocked,
         retryWrite: options.retryWrite,
         blockedPath: options.blockedPath,

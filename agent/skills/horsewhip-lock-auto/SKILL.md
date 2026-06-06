@@ -27,7 +27,7 @@ Same hard rule as `/horsewhip-lock` (new files only, tracked files read-only), b
 
 Optional split flow: `task_complete` then `horsewhip_auto_commit({ message })`.
 
-5. Optional `horsewhip_unlock`
+5. Global unlock: **user only** — `/horsewhip-unlock` + VS Code `horsewhip.globalUnlock`
 
 ## Difference from `/horsewhip-lock`
 

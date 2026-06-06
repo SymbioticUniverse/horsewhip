@@ -9,6 +9,7 @@ import {
 function diskRecordIsLocked(rec: Awaited<ReturnType<typeof readAllowlistRecord>>): boolean {
   if (!rec?.locked) return false;
   if (rec.lockMode === 'full' || rec.mode === 'append-only') return true;
+  if (rec.lockMode === 'denyback') return (rec.denied?.length ?? 0) > 0;
   return (rec.allowed?.length ?? 0) > 0;
 }
 

@@ -141,10 +141,13 @@ export async function evaluateCommitGuard(workspaceRoot: string): Promise<Commit
     return { allowed: true, result };
   }
   if (!result.ok) {
+    const isDenyback = result.lockMode === 'denyback';
     return {
       allowed: false,
       result,
-      reason: `圈外改动 ${result.overreach.length} 个文件，commit 已拦截（仅允许修改已圈定路径）。`,
+      reason: isDenyback
+        ? `修改了 ${result.overreach.length} 个禁止文件，commit 已拦截（lkback 反向锁）。`
+        : `圈外改动 ${result.overreach.length} 个文件，commit 已拦截（仅允许修改已圈定路径）。`,
     };
   }
 

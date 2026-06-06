@@ -124,7 +124,7 @@ function hideTooltip() {
   hw.els.tooltip.setAttribute('hidden', '');
   hw.els.tooltip.classList.remove('is-open');
   hw.els.tooltip.style.display = '';
-  d3.selectAll('.node-group--hover').classed('node-group--hover', false);
+  (hw.gScroll || d3).selectAll('.node-group--hover').classed('node-group--hover', false);
 }
 
 function bindFolderNodePointer(g, node) {

@@ -6,14 +6,14 @@ const execFileAsync = promisify(execFile);
 function isUnexpandedTemplate(value) {
     return value.includes('${');
 }
-/** Cursor: HORSEWHIP_WORKSPACE / ${workspaceFolder}. Claude Code: ${CLAUDE_PROJECT_DIR} or CLAUDE_PROJECT_DIR. */
+/** Cursor: HORSEWHIP_WORKSPACE / ${workspaceFolder}. Chitu / Claude Code: ${CHITU_PROJECT_DIR}. */
 export function resolveWorkspaceRoot() {
     const hw = process.env.HORSEWHIP_WORKSPACE?.trim();
     if (hw && !isUnexpandedTemplate(hw))
         return path.resolve(hw);
-    const claudeDir = process.env.CLAUDE_PROJECT_DIR?.trim();
-    if (claudeDir && !isUnexpandedTemplate(claudeDir))
-        return path.resolve(claudeDir);
+    const chituDir = process.env.CHITU_PROJECT_DIR?.trim();
+    if (chituDir && !isUnexpandedTemplate(chituDir))
+        return path.resolve(chituDir);
     return path.resolve(process.cwd());
 }
 export function assertGitWorkspace(workspaceRoot) {

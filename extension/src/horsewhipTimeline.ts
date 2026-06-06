@@ -13,6 +13,8 @@ import {
   gitInit,
   gitCommitAll,
   getGitConfig,
+  getGitAuthorIdentity,
+  ensureLocalGitAuthorIdentity,
   isAuthorIdentityError,
 } from './gitRunner';
 import {
@@ -66,6 +68,8 @@ type WebviewInbound =
   | { type: 'gitSwitchBranch'; branchName: string }
   | { type: 'gitSwitchPrevious' }
   | { type: 'gitCommit'; message: string }
+  | { type: 'gateGitInit'; authorName?: string; authorEmail?: string }
+  | { type: 'saveGitAuthorIdentity'; authorName: string; authorEmail: string }
   | { type: 'remoteWizardOpen' }
   | { type: 'settingsOpen' }
   | { type: 'settingsSave'; repoUrl: string }
@@ -80,7 +84,6 @@ type WebviewInbound =
   | { type: 'revealFolder'; folderPath: string }
   | { type: 'setGuardActive'; active: boolean }
   | { type: 'gateOpenFolder' }
-  | { type: 'gateGitInit' }
   | {
       type: 'setBoundaryAllowlist';
       files: string[];
@@ -98,7 +101,8 @@ type WebviewInbound =
   | { type: 'guardInsertCorrection' }
   | { type: 'guardRevertOverreach' }
   | { type: 'clearWriteInterceptCache' }
-  | { type: 'openGuardRecord' };
+  | { type: 'openGuardRecord' }
+  | { type: 'commitLoadLimit'; limit: number };
 
 export class HorsewhipTimeline {
   private workspaceRoot: string | undefined;
@@ -125,8 +129,17 @@ export class HorsewhipTimeline {
   /** Avoid handshake + ready + watch all starting parallel git reloads. */
   private webviewBootLoadStarted = false;
 
-  /** Open ignore manager once webview is ready. */
-  private openIgnoreManagerOnReady = false;
+  /** After init: open .gitignore manager once author identity is saved. */
+  private pendingIgnoreAfterIdentity = false;
+
+  /** Show repo init wizard when webview finishes loading. */
+  private openRepoInitWizardOnReady = false;
+
+  /** Webview commit window — host fetches at least this many commits. */
+  private commitFetchLimit = 80;
+
+  /** Skip full timeline reload when only index/staging changed. */
+  private gitTimelineFingerprint: string | undefined;
 
   constructor(
     private readonly webview: vscode.Webview,
@@ -217,8 +230,24 @@ export class HorsewhipTimeline {
     }
     this.gitWatchDisposable = watchGitRepository(this.workspaceRoot, () => {
       void processCommitBlockedMarker(this.workspaceRoot!);
-      void this.reloadGitTimeline({ offerRemote: false });
+      void this.onGitRepositoryChanged();
     });
+  }
+
+  private async onGitRepositoryChanged(): Promise<void> {
+    if (!this.workspaceRoot) return;
+    if (!this.timelineHtmlLoaded) {
+      void this.reloadGitTimeline({ offerRemote: false, refresh: false });
+      return;
+    }
+    const { getGitTimelineFingerprint } = await import('./gitRunner');
+    const fp = await getGitTimelineFingerprint(this.workspaceRoot);
+    if (fp === this.gitTimelineFingerprint) {
+      await this.pushRepoStatus();
+      return;
+    }
+    this.gitTimelineFingerprint = fp;
+    void this.reloadGitTimeline({ offerRemote: false, refresh: true });
   }
 
   /** 根据工作区 / git 状态刷新整个 Webview。 */
@@ -269,27 +298,49 @@ export class HorsewhipTimeline {
       void processCommitBlockedMarker(this.workspaceRoot);
     } else {
       this.bindWorkspaceFilesWatch();
-      await this.reloadGitTimeline({ offerRemote: false });
+      await this.reloadGitTimeline({ offerRemote: false, refresh: true });
       void processCommitBlockedMarker(this.workspaceRoot);
     }
   }
 
-  private postTimelineLog(log: string, epoch: number): void {
+  private postTimelineLog(log: string, epoch: number, refresh = false): void {
     if (epoch !== this.webviewEpoch) return;
     const INLINE_MAX = 3 * 1024 * 1024;
     if (log.length <= INLINE_MAX) {
-      this.webview.postMessage({ type: 'loadLog', log });
+      this.webview.postMessage({ type: 'loadLog', log, refresh });
       return;
     }
     void writeTimelineLogForWebview(this.storageUri, this.webview, log)
       .then((uri) => {
         if (epoch !== this.webviewEpoch) return;
-        this.webview.postMessage({ type: 'loadLogUri', uri });
+        this.webview.postMessage({ type: 'loadLogUri', uri, refresh });
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         this.webview.postMessage({ type: 'gitLoadError', error: `无法传递 git log：${msg}` });
       });
+  }
+
+  private async finishOnboardingAfterLoad(): Promise<void> {
+    if (!this.workspaceRoot) return;
+    const identity = await getGitAuthorIdentity(this.workspaceRoot);
+
+    if (!identity.configured) {
+      this.openRepoInitWizardOnReady = false;
+      this.webview.postMessage({
+        type: 'openRepoInitWizard',
+        authorName: identity.name,
+        authorEmail: identity.email,
+        onboarding: this.pendingIgnoreAfterIdentity,
+      });
+      return;
+    }
+
+    if (this.pendingIgnoreAfterIdentity) {
+      this.pendingIgnoreAfterIdentity = false;
+      await this.pushIgnoreState();
+      this.webview.postMessage({ type: 'openIgnoreManager' });
+    }
   }
 
   private async startWebviewGitLoad(): Promise<void> {
@@ -299,9 +350,13 @@ export class HorsewhipTimeline {
     if (this.workspaceRoot) {
       flushPendingBoundaryWebview(this.workspaceRoot);
       void syncMcpBoundaryFromDiskToWebview(this.workspaceRoot);
-      if (this.openIgnoreManagerOnReady) {
-        this.openIgnoreManagerOnReady = false;
-        this.webview.postMessage({ type: 'openIgnoreManager' });
+      if (this.openRepoInitWizardOnReady || this.pendingIgnoreAfterIdentity) {
+        await this.finishOnboardingAfterLoad();
+      } else {
+        const identity = await getGitAuthorIdentity(this.workspaceRoot);
+        if (!identity.configured) {
+          await this.finishOnboardingAfterLoad();
+        }
       }
     }
   }
@@ -322,8 +377,8 @@ export class HorsewhipTimeline {
     }
   }
 
-  async loadFromGit(maxCount = 100): Promise<void> {
-    await this.reloadGitTimeline({ maxCount, offerRemote: false });
+  async loadFromGit(maxCount?: number): Promise<void> {
+    await this.reloadGitTimeline({ maxCount, offerRemote: false, refresh: false });
   }
 
   private resetWebviewSession(): void {
@@ -331,11 +386,14 @@ export class HorsewhipTimeline {
     this.gitReloadInFlight = false;
     this.gitReloadPending = false;
     this.webviewBootLoadStarted = false;
+    this.gitTimelineFingerprint = undefined;
+    this.commitFetchLimit = 80;
   }
 
   private async reloadGitTimeline(options: {
     maxCount?: number;
     offerRemote?: boolean;
+    refresh?: boolean;
   } = {}): Promise<void> {
     if (!this.workspaceRoot) return;
     if (this.gitReloadInFlight) {
@@ -343,19 +401,29 @@ export class HorsewhipTimeline {
       return;
     }
     const epoch = this.webviewEpoch;
-    const maxCount = options.maxCount ?? 200;
+    const fetchCount = Math.max(
+      options.maxCount ?? this.commitFetchLimit + 20,
+      this.commitFetchLimit,
+      60,
+    );
     this.gitReloadInFlight = true;
     try {
-      this.webview.postMessage({ type: 'bootStatus', text: '正在读取分支与 commit…' });
+      if (!options.refresh) {
+        this.webview.postMessage({ type: 'bootStatus', text: '正在读取分支与 commit…' });
+      }
       const pathsPromise = collectWorkspaceRelPaths();
-      const [branches, status] = await Promise.all([
+      const { getGitTimelineFingerprint } = await import('./gitRunner');
+      const [branches, status, fingerprint] = await Promise.all([
         fetchGitBranches(this.workspaceRoot),
         getRepoStatus(this.workspaceRoot),
+        getGitTimelineFingerprint(this.workspaceRoot),
       ]);
       if (epoch !== this.webviewEpoch) return;
 
-      this.webview.postMessage({ type: 'bootStatus', text: '正在解析 git log…' });
-      let log = await fetchGitLog(this.workspaceRoot, maxCount);
+      if (!options.refresh) {
+        this.webview.postMessage({ type: 'bootStatus', text: '正在解析 git log…' });
+      }
+      let log = await fetchGitLog(this.workspaceRoot, fetchCount);
       if (epoch !== this.webviewEpoch) return;
 
       this.webview.postMessage({
@@ -367,17 +435,30 @@ export class HorsewhipTimeline {
       if (!log) {
         this.webview.postMessage({ type: 'noCommits' });
         await this.pushRepoStatus();
+        const identity = await getGitAuthorIdentity(this.workspaceRoot);
+        if (!identity.configured) {
+          this.webview.postMessage({
+            type: 'openRepoInitWizard',
+            authorName: identity.name,
+            authorEmail: identity.email,
+            onboarding: false,
+          });
+        }
         return;
       }
       log = await augmentLogWithBranchTips(this.workspaceRoot, log, branches);
       if (epoch !== this.webviewEpoch) return;
 
-      this.webview.postMessage({ type: 'bootStatus', text: '正在绘制泳道…' });
-      this.postTimelineLog(log, epoch);
+      if (!options.refresh) {
+        this.webview.postMessage({ type: 'bootStatus', text: '正在绘制泳道…' });
+      }
+      this.gitTimelineFingerprint = fingerprint;
+      this.postTimelineLog(log, epoch, Boolean(options.refresh));
 
-      const paths = await pathsPromise;
-      if (epoch !== this.webviewEpoch) return;
-      this.webview.postMessage({ type: 'setWorkspaceFiles', paths });
+      void pathsPromise.then((paths) => {
+        if (epoch !== this.webviewEpoch) return;
+        this.webview.postMessage({ type: 'setWorkspaceFiles', paths });
+      });
 
       await this.pushRepoStatus();
       if (options.offerRemote) {
@@ -407,10 +488,17 @@ export class HorsewhipTimeline {
 
   async openCommitDialog(): Promise<void> {
     if (!this.workspaceRoot) return;
-    this.webview.postMessage({
-      type: 'openCommitDialog',
-      mode: 'quick',
-    });
+    const identity = await getGitAuthorIdentity(this.workspaceRoot);
+    if (!identity.configured) {
+      this.webview.postMessage({
+        type: 'openRepoInitWizard',
+        authorName: identity.name,
+        authorEmail: identity.email,
+        onboarding: false,
+      });
+      return;
+    }
+    this.webview.postMessage({ type: 'openCommitDialog', mode: 'quick' });
   }
 
   private async pushRepoStatus(): Promise<void> {
@@ -477,18 +565,41 @@ export class HorsewhipTimeline {
       return;
     }
 
+    const identity = await getGitAuthorIdentity(cwd);
+    if (!identity.configured) {
+      this.webview.postMessage({
+        type: 'commitError',
+        error: '请先在仓库初始化向导中配置 Git 提交者身份。',
+      });
+      this.webview.postMessage({
+        type: 'openRepoInitWizard',
+        authorName: identity.name,
+        authorEmail: identity.email,
+        onboarding: false,
+      });
+      return;
+    }
+
     this.webview.postMessage({ type: 'commitStarted' });
     try {
       await gitCommitAll(cwd, message);
       const { clearCommitBlockedMarker } = await import('./boundaryPersist');
       await clearCommitBlockedMarker(cwd);
       vscode.window.showInformationMessage(`horsewhip：已提交 — ${message}`);
-      await this.reloadGitTimeline({ offerRemote: false });
+      await this.reloadGitTimeline({ offerRemote: false, refresh: true });
       this.webview.postMessage({ type: 'commitDone', message });
+      await this.pushRepoStatus();
     } catch (err) {
       let text = err instanceof Error ? err.message : String(err);
       if (isAuthorIdentityError(err)) {
-        text = 'Git author identity is not configured. Run `git config user.name "Your Name"` and `git config user.email "you@example.com"` once in this repo.';
+        text = 'Git 提交者身份未配置。请完成仓库初始化向导中的身份配置后重试。';
+        const latest = await getGitAuthorIdentity(cwd);
+        this.webview.postMessage({
+          type: 'openRepoInitWizard',
+          authorName: latest.name,
+          authorEmail: latest.email,
+          onboarding: false,
+        });
       }
       this.webview.postMessage({ type: 'commitError', error: text });
       vscode.window.showErrorMessage(`提交失败：${text}`);
@@ -572,12 +683,44 @@ export class HorsewhipTimeline {
       if (!root) return;
       try {
         await gitInit(root);
+        const name = msg.authorName?.trim() ?? '';
+        const email = msg.authorEmail?.trim() ?? '';
+        this.pendingIgnoreAfterIdentity = true;
+        if (name && email) {
+          await ensureLocalGitAuthorIdentity(root, name, email);
+        } else {
+          this.openRepoInitWizardOnReady = true;
+        }
         await this.refresh();
-        this.openIgnoreManagerOnReady = true;
-        this.webview.postMessage({ type: 'openIgnoreManager' });
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err);
         vscode.window.showErrorMessage(`git init 失败：${text}`);
+      }
+      return;
+    }
+    if (msg.type === 'saveGitAuthorIdentity') {
+      if (!this.workspaceRoot) return;
+      const name = msg.authorName.trim();
+      const email = msg.authorEmail.trim();
+      if (!name || !email) {
+        this.webview.postMessage({
+          type: 'repoInitWizardError',
+          error: !name ? '请填写 Git 提交者姓名' : '请填写 Git 提交者邮箱',
+        });
+        return;
+      }
+      try {
+        await ensureLocalGitAuthorIdentity(this.workspaceRoot, name, email);
+        await this.pushRepoStatus();
+        this.webview.postMessage({ type: 'repoInitWizardDone' });
+        if (this.pendingIgnoreAfterIdentity) {
+          this.pendingIgnoreAfterIdentity = false;
+          await this.pushIgnoreState();
+          this.webview.postMessage({ type: 'openIgnoreManager' });
+        }
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        this.webview.postMessage({ type: 'repoInitWizardError', error: text });
       }
       return;
     }
@@ -585,7 +728,20 @@ export class HorsewhipTimeline {
       const state = await checkWorkspace();
       if (!state.ok) return;
       this.webviewBootLoadStarted = false;
-      await this.loadFromGit();
+      await this.reloadGitTimeline({ offerRemote: false, refresh: true });
+      return;
+    }
+    if (msg.type === 'commitLoadLimit') {
+      const limit = Math.max(50, Math.trunc(msg.limit || 0));
+      const needReload = limit > this.commitFetchLimit;
+      this.commitFetchLimit = Math.max(this.commitFetchLimit, limit);
+      if (needReload) {
+        void this.reloadGitTimeline({
+          maxCount: this.commitFetchLimit + 20,
+          offerRemote: false,
+          refresh: true,
+        });
+      }
       return;
     }
     if (msg.type === 'webviewHandshake' || msg.type === 'ready') {

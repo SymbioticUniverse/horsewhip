@@ -32,8 +32,14 @@ function linkEntranceRank(el) {
 function runGraphEntrance() {
   const animate = hw.state.animateNext;
   hw.state.animateNext = false;
+  const commitCount = hw.state.parsed?.commits?.length ?? 0;
+  const maxCommits = hw.CONFIG.GRAPH_ENTRANCE_MAX_COMMITS ?? 40;
 
-  if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (
+    !animate
+    || commitCount > maxCommits
+    || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
     hw.gScroll.selectAll('.node-group').attr('opacity', 1);
     hw.gScroll.selectAll('.link-core').style('opacity', 1);
     return;
@@ -71,6 +77,13 @@ function runGraphEntrance() {
       return { el, rank: hw.spatialEntranceRank(laneIndex, col) };
     })
     .sort((a, b) => a.rank - b.rank);
+
+  const maxElements = hw.CONFIG.GRAPH_ENTRANCE_MAX_ELEMENTS ?? 72;
+  if (linkEls.length + nodeEls.length > maxElements) {
+    hw.gScroll.selectAll('.node-group').attr('opacity', 1);
+    hw.gScroll.selectAll('.link-core').style('opacity', 1);
+    return;
+  }
 
   nodeEls.forEach(({ el }, i) => {
     d3.select(el)
@@ -271,6 +284,7 @@ function prepareGraphShell(catalog) {
   }
   hw.state.panX = hw.clampPan(hw.state.panX, bounds);
   hw.svgLayout = { innerH, panBounds: bounds, headX: hw.headXContent(catalog.head) };
+  hw.updateVisibleColumnWindow();
   const gRuler = hw.gRuler.append('g').attr('class', 'graph-ruler-inner');
   hw.renderVersionRulerHeader(gRuler, catalog);
   const g = hw.gScroll.append('g').attr('class', 'graph-content-inner');
@@ -282,6 +296,41 @@ function prepareGraphShell(catalog) {
     busG: g.append('g').attr('class', 'buses'),
     renderedLanes: new Set(),
   };
+  hw.applyGraphTransformImmediate();
+}
+
+/** Refresh ruler + grid without tearing down lane SVG (incremental git refresh). */
+function refreshVersionRuler(catalog) {
+  if (!hw.gRuler || !hw.graphRenderCtx) return;
+  hw.updateVisibleColumnWindow();
+  hw.gRuler.selectAll('.graph-ruler-inner').remove();
+  const gRulerInner = hw.gRuler.append('g').attr('class', 'graph-ruler-inner');
+  hw.renderVersionRulerHeader(gRulerInner, catalog);
+  const innerG = hw.gScroll.select('.graph-content-inner');
+  if (!innerG.empty()) {
+    innerG.selectAll('.version-ruler__grid').remove();
+    const innerH = hw.laneBlockHeight(catalog.lanes.length);
+    hw.renderVersionRulerGrid(innerG, catalog, innerH);
+  }
+}
+
+function syncGraphShellDimensions(catalog) {
+  if (!hw.svgRoot || !catalog || !hw.graphRenderCtx) return;
+  const height = catalog.contentHeight;
+  const width = hw.graphViewportWidthPx();
+  hw.svgRoot
+    .attr('width', width)
+    .attr('height', height)
+    .attr('viewBox', `0 0 ${width} ${height}`);
+  const bg = hw.svgRoot.select(':scope > rect');
+  if (!bg.empty()) bg.attr('width', width).attr('height', height);
+  hw.els.graphSvg.style.width = `${width}px`;
+  hw.els.graphSvg.style.height = `${height}px`;
+  if (hw.svgLayout) {
+    hw.svgLayout.innerH = hw.laneBlockHeight(catalog.lanes.length);
+    hw.svgLayout.headX = hw.headXContent(catalog.head);
+  }
+  hw.graphRenderCtx.catalog = catalog;
   hw.applyGraphTransformImmediate();
 }
 
@@ -514,7 +563,7 @@ async function syncVisibleLanes(gen, options = {}) {
   toRemove.forEach((i) => hw.unmountLaneSlice(i));
 
   const animating = hw.state.animateNext;
-  const lanesPerFrame = animating ? 1 : 3;
+  const lanesPerFrame = animating ? 1 : (options.refresh ? 8 : 3);
   let mountedThisFrame = 0;
 
   for (let i = start; i <= end; i += 1) {
@@ -549,7 +598,7 @@ async function bootstrapViewportRender(gen, options = {}) {
   if (!hw.state.parsed || !hw.renderIsAlive(gen)) return;
   hw.hideTooltip();
   hw.clearError();
-  const shouldAnimate = hw.state.animateNext;
+  const shouldAnimate = hw.state.animateNext && !options.refresh;
   hw.setGraphStreaming(true);
 
   if (hw.isPluginHost() && hw.els.graphEmpty) {
@@ -597,6 +646,43 @@ async function bootstrapViewportRender(gen, options = {}) {
     }
     hw.updateStats(hw.state.parsed);
     hw.updatePaginationUI(hw.state.parsed);
+    hw.state.renderTopologyKey = hw.computeRenderTopologyKey();
+  } catch (e) {
+    if (hw.renderIsAlive(gen)) hw.showError(e.message || String(e));
+  } finally {
+    if (hw.renderIsAlive(gen)) hw.setGraphStreaming(false);
+  }
+}
+
+/** Reuse SVG shell + file rail; only refresh ruler and visible lane slices. */
+async function incrementalViewportRefresh(gen, options = {}) {
+  if (!hw.state.parsed || !hw.renderIsAlive(gen) || !hw.graphRenderCtx) return;
+  hw.hideTooltip();
+  hw.setGraphStreaming(true);
+
+  try {
+    hw.state.laneSliceCache = new Map();
+    const catalog = hw.buildLaneCatalog(hw.state.parsed);
+    if (!hw.renderIsAlive(gen)) return;
+    hw.state.catalog = catalog;
+
+    hw.syncGraphShellDimensions(catalog);
+    hw.refreshVersionRuler(catalog);
+    hw.applyGraphViewAfterMount(catalog);
+
+    await hw.syncVisibleLanes(gen, { ...options, invalidateSlices: true, refresh: true });
+
+    if (hw.renderIsAlive(gen) && !hw.applyNewHeadFocusAfterRender()) {
+      hw.updateGraphFocus();
+      hw.syncNodeRippleVisuals();
+    }
+    if (hw.renderIsAlive(gen) && options.mcpBoundaryNavigate?.length) {
+      hw.finishMcpBoundaryNavigate?.(options.mcpBoundaryNavigate);
+    }
+    hw.updateStats(hw.state.parsed);
+    hw.updatePaginationUI(hw.state.parsed);
+    hw.updatePluginBar(catalog.lanes.length);
+    hw.state.renderTopologyKey = hw.computeRenderTopologyKey();
   } catch (e) {
     if (hw.renderIsAlive(gen)) hw.showError(e.message || String(e));
   } finally {
@@ -622,10 +708,26 @@ function scheduleViewportSync(options = {}) {
 
 function scheduleRenderFromState(options = {}) {
   const gen = hw.bumpRenderGeneration();
+  const topoKey = hw.computeRenderTopologyKey();
+  const canIncremental = Boolean(
+    options.refresh
+    && hw.graphRenderCtx
+    && hw.state.catalog
+    && hw.svgRoot
+    && topoKey
+    && topoKey === hw.state.renderTopologyKey,
+  );
+
+  if (canIncremental) {
+    void hw.incrementalViewportRefresh(gen, options);
+    return;
+  }
+
   hw.graphRenderCtx = null;
   hw.state.catalog = null;
   hw.state.laneSliceCache = null;
-  hw.bootstrapViewportRender(gen, options);
+  hw.state.renderTopologyKey = '';
+  void hw.bootstrapViewportRender(gen, options);
 }
 
 Object.assign(hw, {
@@ -655,6 +757,9 @@ Object.assign(hw, {
   tryAssignDefaultPulse,
   applyGraphViewAfterMount,
   finalizeGraphView,
+  refreshVersionRuler,
+  syncGraphShellDimensions,
+  incrementalViewportRefresh,
   syncVisibleLanes,
   bootstrapViewportRender,
   scheduleViewportSync,

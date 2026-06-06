@@ -103,18 +103,25 @@ function commitAtMainlineVersion(parsed, columnV) {
 
 function commitAtUploadColumn(parsed, columnV) {
   if (!parsed) return null;
+  const hit = parsed.uploadColumnByIndex?.[columnV];
+  if (hit) return hit;
   return parsed.commits.find(
     (c) => c.versionIndex === columnV || hw.columnsMatch(c.displayColumn, columnV),
   ) || null;
 }
 
 function headUploadColumn(parsed) {
-  const head = hw.headCommit(parsed);
-  return head?.versionIndex ?? head?.displayColumn ?? parsed?.commits?.length ?? 0;
+  if (!parsed) return 0;
+  const hash = parsed.activeHeadHash || parsed.headHash;
+  const hit = hash && parsed.commitMap?.[hash];
+  if (hit) return hit.versionIndex ?? hit.displayColumn ?? 1;
+  return parsed.totalCommitsInLog ?? parsed.commits?.length ?? 0;
 }
 
 function maxLoadedUploadColumn(parsed) {
-  if (!parsed?.commits?.length) return 0;
+  if (!parsed) return 0;
+  if (parsed.globalColEnd != null) return parsed.globalColEnd;
+  if (!parsed.commits?.length) return 0;
   let max = 0;
   parsed.commits.forEach((c) => {
     const col = c.versionIndex ?? c.displayColumn ?? 0;
@@ -142,11 +149,29 @@ function commitSubjectForNode(node) {
 }
 
 function rulerExtent(parsed) {
-  const headV = hw.headMainlineVersion(parsed) || 0;
-  const loadedMax = hw.maxLoadedUploadColumn(parsed);
-  let extent = hw.CONFIG.RULER_PRESET;
-  if (Math.max(headV, loadedMax) >= hw.CONFIG.RULER_EXPAND_THRESHOLD) extent = hw.CONFIG.RULER_EXPAND_TO;
-  return Math.max(extent, headV + 1, loadedMax + 1);
+  const pageStart = parsed?.globalColStart ?? 1;
+  const pageEnd = hw.maxLoadedUploadColumn(parsed);
+  const pad = hw.CONFIG.RULER_FUTURE_PAD ?? 12;
+  const span = Math.max(pageEnd - pageStart + 1, 1);
+  const preset = Math.min(hw.CONFIG.RULER_PRESET ?? 48, span + pad);
+  return Math.max(pageStart, pageEnd + pad, preset);
+}
+
+/** Visible C range for ruler/grid — avoids drawing hundreds of ticks off-screen. */
+function rulerColumnRange(parsed) {
+  const extent = hw.rulerExtent(parsed);
+  const pageStart = parsed?.globalColStart ?? 1;
+  const pageEnd = hw.maxLoadedUploadColumn(parsed);
+  let vMin = pageStart;
+  let vMax = extent;
+  const win = hw.state.visibleColumnWindow;
+  if (win) {
+    vMin = Math.max(pageStart, Math.floor(win.vMin) - 4);
+    vMax = Math.min(extent, Math.ceil(win.vMax) + 4);
+  }
+  vMax = Math.max(vMax, pageEnd);
+  if (vMin > vMax) return { vMin: pageStart, vMax: extent };
+  return { vMin, vMax };
 }
 
 Object.assign(hw, {
@@ -168,4 +193,5 @@ Object.assign(hw, {
   versionLabelWithSubject,
   commitSubjectForNode,
   rulerExtent,
+  rulerColumnRange,
 });

@@ -41,6 +41,9 @@ export function bootstrap() {
     hw.state.catalog = null;
     hw.state.laneSliceCache = null;
     hw.state.rawLogText = null;
+    hw.state.commitPageIndex = 0;
+    hw.state.pendingCommitPageIndex = null;
+    hw.state.pendingCommitPageIndex = null;
     hw.state.boundaryFiles.clear();
     hw.state.selectedNodeIds.clear();
     hw.syncBoundaryBar();
@@ -52,7 +55,6 @@ export function bootstrap() {
     if (hw.els.graphZoom) hw.els.graphZoom.hidden = true;
     hw.els.stats.hidden = true;
     hw.els.linkPanel.hidden = true;
-    hw.els.largeWarn.hidden = true;
     hw.hideTooltip();
     hw.clearError();
   });
@@ -74,6 +76,9 @@ export function bootstrap() {
     hw.state.fileFilter = hw.els.fileFilter.value;
     hw.renderFromState();
   });
+
+  hw.els.btnLoadMoreCommits?.addEventListener('click', () => hw.nextCommitPage());
+  hw.wireCommitPager();
 
   try {
     const savedLayout = localStorage.getItem(hw.LANE_LAYOUT_KEY);
@@ -129,7 +134,6 @@ export function bootstrap() {
 
   hw.els.btnZoomIn?.addEventListener('click', () => hw.nudgeZoom(hw.CONFIG.ZOOM_STEP));
   hw.els.btnZoomOut?.addEventListener('click', () => hw.nudgeZoom(1 / hw.CONFIG.ZOOM_STEP));
-  hw.els.btnLoadMoreCommits?.addEventListener('click', hw.loadMoreCommits);
 
 
 

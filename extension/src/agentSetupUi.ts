@@ -49,7 +49,7 @@ function statusLabel(check: AgentSetupCheck): { text: string; tooltip: string; c
   if (check.issues.includes('not_configured')) {
     return {
       text: '$(plug) 未配置 Agent',
-      tooltip: '点击配置 MCP + Skill（完整版 Agent 纪律）',
+      tooltip: '点击配置 .git/horsewhip 与赤兔 .mcp.json；Cursor Skill 可选 npm run setup:agent',
       color: new vscode.ThemeColor('statusBarItem.warningBackground'),
     };
   }
@@ -137,7 +137,7 @@ export function registerAgentSetupUi(context: vscode.ExtensionContext): void {
       const text = buildAgentOnboardingPrompt(context.extensionUri, version);
       await vscode.env.clipboard.writeText(text);
       vscode.window.showInformationMessage(
-        '已复制「一句话配置 Agent」到剪贴板 — 粘贴给 Cursor/Claude 即可。',
+        '已复制「一句话配置 Agent」到剪贴板 — 含插件注册 + npm run setup:agent 步骤。',
       );
     }),
 

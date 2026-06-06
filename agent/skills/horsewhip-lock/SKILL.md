@@ -25,7 +25,7 @@ Need to edit a tracked file? Ask user first -> `horsewhip_expand_boundary` -> th
 2. `horsewhip_whip_ceremony({ phase: "lock" })`
 3. Implement (new files only) -> call `horsewhip_record_write({ path })` after each write
 4. `horsewhip_task_complete` — **remind user to run** `git commit` manually
-5. Optional `horsewhip_unlock`
+5. Optional: user runs `/horsewhip-unlock` + VS Code **全局解锁** when done with all boundaries
 
 For fully automated finish (including commit), use **`/horsewhip-lock-auto`**. See `horsewhip-lock-auto/SKILL.md`.
 

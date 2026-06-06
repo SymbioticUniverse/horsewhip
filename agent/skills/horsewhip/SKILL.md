@@ -78,7 +78,7 @@ Do **not** wait for the user to say "expand" in a separate turn.
 4. **Edit** inside pasture only — after each in-pasture edit call `horsewhip_record_write({ path: "<rel>" })` if save/audit may not reach the extension (required when the Agent writes directly to disk)
 5. **Overreach** — inline expand flow above
 6. **Done** — `task_complete` + remind user to run `git commit` themselves
-7. **Unlock** — optional `horsewhip_unlock`
+7. **Global unlock** — user only: `/horsewhip-unlock` → VS Code **全局解锁** (Agent must not unlock via MCP)
 
 ## Audit chain
 
@@ -106,10 +106,11 @@ Open **Guard Record** in VS Code to see the full causal timeline.
 | `horsewhip_suggest_scope` | Preview partition without locking |
 | `horsewhip_expand_boundary` | Merge paths/globs; `inline: true` for one-round expand |
 | `horsewhip_record_write` | Log in-pasture write to session-audit (when Agent writes directly or extension is offline) |
-| `horsewhip_unlock` | Clear boundary |
-| `horsewhip_get_boundary` | Allowlist + tiers + edit-blocked |
+| `horsewhip_get_boundary` | Read allowlist / denied / lock state + edit-blocked |
 | `horsewhip_whip_ceremony` | Whip + UI |
 | `horsewhip_task_complete` | Closing whip; releases panel readonly |
+
+Global unlock is **user-only** — `/horsewhip-unlock` + VS Code `horsewhip.globalUnlock`. No MCP unlock tool.
 
 ## Forbidden
 
@@ -117,8 +118,17 @@ Open **Guard Record** in VS Code to see the full causal timeline.
 - Skipping user confirm on strict/core partition (unless user enabled auto)
 - Silent edits outside pasture
 - `git commit --no-verify` / committing for the user
+- Calling MCP to global unlock (use user `/horsewhip-unlock` + VS Code command)
 
 See [docs/boundary-guard.md](../../../docs/boundary-guard.md).
+
+## Related: `/horsewhip-lkback` (reverse lock)
+
+When the user wants **specific files read-only** while **everything else stays editable**, use **`/horsewhip-lkback`** (Skill: `horsewhip-lkback/SKILL.md`):
+
+- `horsewhip_lock_lkback({ paths })` — denied list (opposite of allowlist)
+- `horsewhip_add_denied` / `horsewhip_remove_denied` to adjust
+- Finish with `task_complete`; user commits manually
 
 ## Related: `/horsewhip-lock` (growth phase)
 

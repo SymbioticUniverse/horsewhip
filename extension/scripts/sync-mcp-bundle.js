@@ -105,10 +105,24 @@ const commandDestDir = path.join(extRoot, 'media', 'commands');
 
 const skillLockAutoSrc = path.join(repoRoot, 'agent', 'skills', 'horsewhip-lock-auto');
 const skillLockAutoDest = path.join(extRoot, 'media', 'skills', 'horsewhip-lock-auto');
+const skillLkbackSrc = path.join(repoRoot, 'agent', 'skills', 'horsewhip-lkback');
+const skillLkbackDest = path.join(extRoot, 'media', 'skills', 'horsewhip-lkback');
+const skillUnlockSrc = path.join(repoRoot, 'agent', 'skills', 'horsewhip-unlock');
+const skillUnlockDest = path.join(extRoot, 'media', 'skills', 'horsewhip-unlock');
 if (fs.existsSync(skillLockAutoSrc)) {
   fs.rmSync(skillLockAutoDest, { recursive: true, force: true });
   fs.cpSync(skillLockAutoSrc, skillLockAutoDest, { recursive: true });
   console.log('synced agent/skills/horsewhip-lock-auto → extension/media/skills/horsewhip-lock-auto');
+}
+if (fs.existsSync(skillLkbackSrc)) {
+  fs.rmSync(skillLkbackDest, { recursive: true, force: true });
+  fs.cpSync(skillLkbackSrc, skillLkbackDest, { recursive: true });
+  console.log('synced agent/skills/horsewhip-lkback → extension/media/skills/horsewhip-lkback');
+}
+if (fs.existsSync(skillUnlockSrc)) {
+  fs.rmSync(skillUnlockDest, { recursive: true, force: true });
+  fs.cpSync(skillUnlockSrc, skillUnlockDest, { recursive: true });
+  console.log('synced agent/skills/horsewhip-unlock → extension/media/skills/horsewhip-unlock');
 }
 if (fs.existsSync(skillAutoSrc)) {
   fs.rmSync(skillAutoDest, { recursive: true, force: true });
@@ -118,6 +132,8 @@ if (fs.existsSync(skillAutoSrc)) {
 
 const commandLockAutoSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip-lock-auto.md');
 const commandAutoSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip-auto.md');
+const commandLkbackSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip-lkback.md');
+const commandUnlockSrc = path.join(repoRoot, 'agent', 'commands', 'horsewhip-unlock.md');
 if (fs.existsSync(commandLockAutoSrc)) {
   fs.mkdirSync(commandDestDir, { recursive: true });
   fs.copyFileSync(commandLockAutoSrc, path.join(commandDestDir, 'horsewhip-lock-auto.md'));
@@ -127,6 +143,16 @@ if (fs.existsSync(commandAutoSrc)) {
   fs.mkdirSync(commandDestDir, { recursive: true });
   fs.copyFileSync(commandAutoSrc, path.join(commandDestDir, 'horsewhip-auto.md'));
   console.log('synced agent/commands/horsewhip-auto.md → extension/media/commands/horsewhip-auto.md');
+}
+if (fs.existsSync(commandLkbackSrc)) {
+  fs.mkdirSync(commandDestDir, { recursive: true });
+  fs.copyFileSync(commandLkbackSrc, path.join(commandDestDir, 'horsewhip-lkback.md'));
+  console.log('synced agent/commands/horsewhip-lkback.md → extension/media/commands/horsewhip-lkback.md');
+}
+if (fs.existsSync(commandUnlockSrc)) {
+  fs.mkdirSync(commandDestDir, { recursive: true });
+  fs.copyFileSync(commandUnlockSrc, path.join(commandDestDir, 'horsewhip-unlock.md'));
+  console.log('synced agent/commands/horsewhip-unlock.md → extension/media/commands/horsewhip-unlock.md');
 }
 if (fs.existsSync(commandSrc)) {
   fs.mkdirSync(commandDestDir, { recursive: true });
@@ -159,8 +185,8 @@ fs.writeFileSync(
       slashCommand: 'media/commands/horsewhip.md',
       slashCommandAuto: 'media/commands/horsewhip-auto.md',
       slashCommandLock: 'media/commands/horsewhip-lock.md',
-      setupScript: 'media/setup-agent-from-bundle.mjs',
       onboardingDoc: 'media/agent-onboarding.md',
+      note: 'Plugin writes .git/horsewhip + .mcp.json (Chitu); use npm run setup:agent for .cursor skills',
       bundledAt: new Date().toISOString(),
     },
     null,

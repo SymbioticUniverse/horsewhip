@@ -290,4 +290,4 @@ Agent 在 §2 期间请用户看 VS Code Horsewhip 侧栏：
 
 ---
 
-*horsewhip · Phase 4B · 3.2.2 · 意图锁 + 分级守护 + 内联回合 + 因果审计 + 解耦两相位 + lkback 反向锁*
+*horsewhip · Phase 4B · 3.2.3 · 意图锁 + 分级守护 + 内联回合 + 因果审计 + 解耦两相位 + lkback 反向锁*

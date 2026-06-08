@@ -10,7 +10,8 @@
 |--------|------|
 | 项目是 Git 仓库 | 项目根 `git init`（若尚未初始化） |
 | 至少有一次 commit | 否则泳道为空 |
-| IDE | VS Code 或 **Cursor** + **Horsewhip 插件** |
+| IDE | VS Code 或 **Cursor** + **Horsewhip 插件**（**v3.2.3+**） |
+| Node.js | **18+**；3.2.3 起插件自动检测并配置 git 守门钩子（缺 Node 时会弹窗提醒） |
 
 ---
 
@@ -19,7 +20,7 @@
 | 方式 | 操作 |
 |------|------|
 | 市场 | 扩展面板搜索 **Horsewhip** → 安装 → 重载 |
-| VSIX | [Releases](https://github.com/waitamomentC/horsewhip/releases) |
+| VSIX | [Releases](https://github.com/SymbioticUniverse/horsewhip/releases) |
 
 打开你的 **Git 项目文件夹** 后，守门自动激活（不必先点侧栏）。
 

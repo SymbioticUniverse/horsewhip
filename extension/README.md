@@ -2,7 +2,7 @@
 
 **For that horse that keeps trampling your codebase**
 
-**仓库 · Repository:** https://github.com/waitamomentC/horsewhip · **v3.2.2**
+**仓库 · Repository:** https://github.com/SymbioticUniverse/horsewhip · **v3.2.3**
 
 ---
 
@@ -39,9 +39,11 @@
 2. **文件 → 打开文件夹**（你的 **Git 项目**）
 3. 活动栏 **Horsewhip** → 点选节点 → **挥鞭圈定**
 
-完整版（Agent）：命令面板 → **Horsewhip: 配置 Agent** → 重载。详见 [docs/agent-setup.md](https://github.com/waitamomentC/horsewhip/blob/main/docs/agent-setup.md)。
+完整版（Agent）：命令面板 → **Horsewhip: 配置 Agent** → 重载。详见 [docs/agent-setup.md](https://github.com/SymbioticUniverse/horsewhip/blob/master/docs/agent-setup.md)。
 
-也可从 [Releases](https://github.com/waitamomentC/horsewhip/releases) 安装 `.vsix`。
+也可从 [Releases](https://github.com/SymbioticUniverse/horsewhip/releases) 安装 `.vsix`（**v3.2.3+** 请确认来自官方仓库 [SymbioticUniverse/horsewhip](https://github.com/SymbioticUniverse/horsewhip)）。
+
+**Node.js：** 3.2.3 起自动检测并写入 git 守门钩子；缺 Node 时状态栏与模态框会提醒。可选 `horsewhip.node.path`。
 
 ---
 
@@ -53,7 +55,7 @@
 | **2** | 点泳道节点 → **挥鞭圈定**（见旋转瞄准环） |
 | **3** | 仅在圈内改码 → `git commit` → **刷新 Git 记录** |
 
-完整图文：[docs/user-guide.md](https://github.com/waitamomentC/horsewhip/blob/main/docs/user-guide.md)
+完整图文：[docs/user-guide.md](https://github.com/SymbioticUniverse/horsewhip/blob/master/docs/user-guide.md)
 
 ---
 
@@ -66,7 +68,7 @@
 | `/horsewhip-lkback` | 反向锁（保护少数文件） |
 | `/horsewhip-unlock` | 全局解锁（`horsewhip_unlock`） |
 
-`-auto` 变体可代 commit（push 仍本人）。见主仓库 [README](https://github.com/waitamomentC/horsewhip#完整版怎么用agent)。
+`-auto` 变体可代 commit（push 仍本人）。见主仓库 [README](https://github.com/SymbioticUniverse/horsewhip#完整版怎么用agent)。
 
 ---
 
@@ -78,8 +80,9 @@
 | `horsewhip.guard.revertOnWrite` | `true` | 圈外/未圈定写盘立即还原 |
 | `horsewhip.guard.notifyAiOnWrite` | `true` | 还原后向 Chat 插入说明 |
 | `horsewhip.guard.blockCommit` | `true` | 越界或未圈定拦截 commit |
+| `horsewhip.node.path` | （空） | 可选：Node 可执行文件绝对路径；留空则自动检测 |
 
-详见 [boundary-guard.md](https://github.com/waitamomentC/horsewhip/blob/main/docs/boundary-guard.md)。
+详见 [boundary-guard.md](https://github.com/SymbioticUniverse/horsewhip/blob/master/docs/boundary-guard.md)。
 
 ---
 
@@ -97,23 +100,23 @@
 
 | 链接 | 说明 |
 |------|------|
-| [主仓库 README](https://github.com/waitamomentC/horsewhip) | 中英文完整说明 |
+| [主仓库 README](https://github.com/SymbioticUniverse/horsewhip) | 中英文完整说明 |
 | [赤兔 Chitu](https://github.com/SymbioticUniverse/chitu) | 基于 Horsewhip 的终端 Agent |
-| [用户指南](https://github.com/waitamomentC/horsewhip/blob/main/docs/user-guide.md) | 操作步骤 |
-| [Agent 配置](https://github.com/waitamomentC/horsewhip/blob/main/docs/agent-setup.md) | MCP + Skill |
-| [守护记录](https://github.com/waitamomentC/horsewhip/blob/main/docs/guard-record.md) | 越界统计 |
-| [两重鞭 / 守门](https://github.com/waitamomentC/horsewhip/blob/main/docs/boundary-guard.md) | 写盘还原、pre-commit |
+| [用户指南](https://github.com/SymbioticUniverse/horsewhip/blob/master/docs/user-guide.md) | 操作步骤 |
+| [Agent 配置](https://github.com/SymbioticUniverse/horsewhip/blob/master/docs/agent-setup.md) | MCP + Skill |
+| [守护记录](https://github.com/SymbioticUniverse/horsewhip/blob/master/docs/guard-record.md) | 越界统计 |
+| [两重鞭 / 守门](https://github.com/SymbioticUniverse/horsewhip/blob/master/docs/boundary-guard.md) | 写盘还原、pre-commit |
 
 ---
 
 ## English (brief)
 
-VS Code extension for **file-lane Git timeline** + **dual whip guards**: fence before AI edits, instant revert on illegal writes, guard record for interception stats. Full edition bundles MCP + Skills (18 tools). Install from Marketplace, open a Git folder, whip to fence, edit only inside allowlist. Agent slash commands: `/horsewhip`, `/horsewhip-lock`, `/horsewhip-lkback`, etc. See main [README](https://github.com/waitamomentC/horsewhip#english).
+VS Code extension for **file-lane Git timeline** + **dual whip guards**: fence before AI edits, instant revert on illegal writes, guard record for interception stats. Full edition bundles MCP + Skills (18 tools). Install from Marketplace, open a Git folder, whip to fence, edit only inside allowlist. Agent slash commands: `/horsewhip`, `/horsewhip-lock`, `/horsewhip-lkback`, etc. See main [README](https://github.com/SymbioticUniverse/horsewhip#english).
 
 ---
 
 ## License
 
-[GNU AGPL-3.0](https://github.com/waitamomentC/horsewhip/blob/main/LICENSE)
+[GNU AGPL-3.0](https://github.com/SymbioticUniverse/horsewhip/blob/master/LICENSE)
 
-*马鞭 · 两重鞭子 · 圈地即守门 · v3.2.2*
+*马鞭 · 两重鞭子 · 圈地即守门 · v3.2.3*

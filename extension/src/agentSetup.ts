@@ -2,6 +2,11 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import {
+  nodeMissingMessage,
+  resolveNodeExecutable,
+  type ResolvedNode,
+} from './nodeResolver';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -359,14 +364,16 @@ function buildChituMcpServerConfig(
   mcpEntry: string,
   extensionVersion: string,
   mcpHash: string | undefined,
+  node: ResolvedNode,
 ): JsonRecord {
   const env: JsonRecord = {
     HORSEWHIP_WORKSPACE: '${CHITU_PROJECT_DIR}',
     HORSEWHIP_MCP_VERSION: extensionVersion,
   };
   if (mcpHash) env.HORSEWHIP_MCP_HASH = mcpHash;
+  if (node.electronAsNode) env.ELECTRON_RUN_AS_NODE = '1';
   return {
-    command: 'node',
+    command: node.executable,
     args: [mcpEntry],
     env,
     alwaysLoad: true,
@@ -378,6 +385,7 @@ async function writeChituMcpConfig(
   mcpEntry: string,
   extensionVersion: string,
   mcpHash: string | undefined,
+  node: ResolvedNode,
 ): Promise<string> {
   const targetFile = path.join(workspaceRoot, CLAUDE_MCP);
   await fs.promises.mkdir(path.dirname(targetFile), { recursive: true });
@@ -386,7 +394,7 @@ async function writeChituMcpConfig(
     existing.mcpServers && typeof existing.mcpServers === 'object'
       ? (existing.mcpServers as JsonRecord)
       : {};
-  mcpServers.horsewhip = buildChituMcpServerConfig(mcpEntry, extensionVersion, mcpHash);
+  mcpServers.horsewhip = buildChituMcpServerConfig(mcpEntry, extensionVersion, mcpHash, node);
   await fs.promises.writeFile(
     targetFile,
     `${JSON.stringify({ ...existing, mcpServers }, null, 2)}\n`,
@@ -611,6 +619,11 @@ export async function setupAgentInWorkspace(
     };
   }
 
+  const node = await resolveNodeExecutable();
+  if (!node) {
+    return { ok: false, message: nodeMissingMessage() };
+  }
+
   if (!fs.existsSync(path.join(workspaceRoot, '.git')) && options.confirmNonGit !== false) {
     return { ok: false, message: '已取消：当前文件夹不是 Git 仓库。' };
   }
@@ -626,6 +639,7 @@ export async function setupAgentInWorkspace(
     mcpEntry,
     extensionVersion,
     mcpHash,
+    node,
   );
 
   return {

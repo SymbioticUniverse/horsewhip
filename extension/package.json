@@ -2,17 +2,17 @@
   "name": "horsewhip",
   "displayName": "Horsewhip",
   "description": "File-lane timeline + dual whip guards: aim on graph, instant revert on illegal writes, boundary metadata in .git/horsewhip—expand fence in UI before editing outside.",
-  "version": "3.2.2",
+  "version": "3.2.3",
   "publisher": "horsewhip",
   "license": "AGPL-3.0-or-later",
   "icon": "media/horsewhip-icon-128.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/waitamomentC/horsewhip.git"
+    "url": "https://github.com/SymbioticUniverse/horsewhip.git"
   },
-  "homepage": "https://github.com/waitamomentC/horsewhip#readme",
+  "homepage": "https://github.com/SymbioticUniverse/horsewhip#readme",
   "bugs": {
-    "url": "https://github.com/waitamomentC/horsewhip/issues"
+    "url": "https://github.com/SymbioticUniverse/horsewhip/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -123,6 +123,11 @@
         "icon": "$(debug-console)"
       },
       {
+        "command": "horsewhip.checkNode",
+        "title": "Horsewhip: 检查 Node.js 环境",
+        "icon": "$(debug-start)"
+      },
+      {
         "command": "horsewhip.openGuardRecord",
         "title": "Horsewhip: 守护记录",
         "icon": "$(graph)"
@@ -177,7 +182,12 @@
         "horsewhip.guard.installHookOnOpen": {
           "type": "boolean",
           "default": true,
-          "description": "打开工作区时自动安装 .git/hooks/pre-commit 守门脚本。"
+          "description": "打开 Git 工作区时自动安装 pre-commit 守门钩子（使用系统 Node 或 Cursor/VS Code 内置 Node，无需单独配置 PATH）。"
+        },
+        "horsewhip.node.path": {
+          "type": "string",
+          "default": "",
+          "description": "可选：指定 Node.js 可执行文件绝对路径（用于 git pre-commit 钩子与 Agent MCP）。留空则自动检测系统 PATH，再回退到 Cursor/VS Code 内置 Node。"
         },
         "horsewhip.guard.revertOnCommitBlock": {
           "type": "string",

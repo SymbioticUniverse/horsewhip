@@ -10,8 +10,8 @@
 2. 用 **Microsoft 账号** 或 **GitHub** 登录
 3. **Create publisher**
    - **Publisher ID** 必须与 `extension/package.json` 里 `"publisher"` **完全一致**  
-   - 当前仓库为：`horsewhip`（也可改成 `waitamomentC`，改后需同步 `package.json`）
-   - **Publisher name**：显示名，如 `Horsewhip` 或 `waitamomentC`
+   - 当前仓库为：`SymbioticUniverse/horsewhip`（官方 GitHub 组织）
+   - **Publisher name**：显示名，如 `Horsewhip` 或 `SymbioticUniverse`
 
 4. 创建 **Personal Access Token（PAT）**
    - 打开 [Azure DevOps](https://dev.azure.com) → 右上角用户 → **Personal access tokens**

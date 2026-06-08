@@ -1,3 +1,8 @@
+> **此版本最新插件：v3.2.3**（自动检测 Node.js、写入 git 守门钩子；缺 Node 时模态提醒）  
+> **VS Code**：在 **[扩展商店](https://marketplace.visualstudio.com/items?itemName=horsewhip.horsewhip)** 搜索 **Horsewhip** 安装。  
+> **Cursor**：未上架 Open VSX，扩展面板**不一定能搜到** → 请从 [GitHub Releases](https://github.com/SymbioticUniverse/horsewhip/releases) 下载 `.vsix`，扩展面板 **从 VSIX 安装…**。  
+> 本仓库为源码与文档。
+
 <div align="center">
 
 # Horsewhip · 马鞭
@@ -12,8 +17,8 @@
 <br>
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-3.2.2-orange.svg)](https://github.com/waitamomentC/horsewhip/releases)
-[![Install](https://img.shields.io/badge/VS%20Code-Marketplace-007ACC?style=flat&logo=visualstudiocode&logoColor=white)](#安装完整版)
+[![Version](https://img.shields.io/badge/version-3.2.3-orange.svg)](https://marketplace.visualstudio.com/items?itemName=horsewhip.horsewhip)
+[![Install](https://img.shields.io/badge/VS%20Code-Marketplace-007ACC?style=flat&logo=visualstudiocode&logoColor=white)](https://marketplace.visualstudio.com/items?itemName=horsewhip.horsewhip)
 [![Demo](https://img.shields.io/badge/Demo-Video%20Soon-9ca3af?style=flat)](#demo)
 
 <br>
@@ -42,7 +47,7 @@
 
 ## 安装（完整版）
 
-**前提：** 业务项目是 Git 仓库；本机 **Node 18+**。
+**前提：** 业务项目是 Git 仓库；**Node.js 18+**（3.2.3 起插件会**自动检测**并配置 pre-commit 钩子，优先用系统 Node，否则用 Cursor/VS Code 内置 Node；完全找不到时会弹窗提醒安装）。
 
 | # | 操作 |
 |:-:|------|
@@ -55,7 +60,7 @@
 **备选（开发者 / CI）：** 在本仓库执行 `npm run setup:agent -- --project /path/to/your-app`，或指定扩展目录：
 
 ```bash
-git clone https://github.com/waitamomentC/horsewhip.git
+git clone https://github.com/SymbioticUniverse/horsewhip.git
 cd horsewhip && npm run build:extension
 npm run setup:agent -- --project /path/to/your-app --from-extension ./extension
 ```
@@ -275,15 +280,20 @@ Horsewhip 默认要求 **Agent 不代你提交 Git 历史**；`/horsewhip-lock-a
 
 <div align="center">
 
-**[github.com/waitamomentC/horsewhip](https://github.com/waitamomentC/horsewhip)**
+**[github.com/SymbioticUniverse/horsewhip](https://github.com/SymbioticUniverse/horsewhip)**
 
-*两重鞭 · VS Code 插件 + Agent 完整版 · v3.2.2*
+*两重鞭 · VS Code 插件 + Agent 完整版 · v3.2.3*
 
 </div>
 
 ---
 
 # English
+
+> **Latest extension: v3.2.3** (auto-detects Node.js for git hooks; modal alert if Node is missing)  
+> **VS Code**: install from the **[Marketplace](https://marketplace.visualstudio.com/items?itemName=horsewhip.horsewhip)** (search **Horsewhip**).  
+> **Cursor**: not on Open VSX — search may fail; install the `.vsix` from [GitHub Releases](https://github.com/SymbioticUniverse/horsewhip/releases) via **Install from VSIX…**.  
+> This repo is source code.
 
 <div align="center">
 
@@ -308,7 +318,7 @@ Terminal agent built on Horsewhip → **[github.com/SymbioticUniverse/chitu](htt
 
 ## Installation (full edition)
 
-**Prerequisites:** a Git repo for your app; **Node 18+** locally.
+**Prerequisites:** a Git repo for your app; **Node.js 18+** (since 3.2.3 the extension auto-detects Node and configures the pre-commit hook; warns you if none is found).
 
 | # | Step |
 |:-:|------|
@@ -321,7 +331,7 @@ The VSIX **bundles MCP + Skills**. The extension writes **Chitu `.mcp.json` (`al
 **Alternative (developers / CI):**
 
 ```bash
-git clone https://github.com/waitamomentC/horsewhip.git
+git clone https://github.com/SymbioticUniverse/horsewhip.git
 cd horsewhip && npm run build:extension
 npm run setup:agent -- --project /path/to/your-app --from-extension ./extension
 ```
@@ -410,8 +420,8 @@ Default: **you** `git commit` and **you** `git push`. Only **`-auto`** commands 
 
 <div align="center">
 
-**[github.com/waitamomentC/horsewhip](https://github.com/waitamomentC/horsewhip)**
+**[github.com/SymbioticUniverse/horsewhip](https://github.com/SymbioticUniverse/horsewhip)**
 
-*Dual whip · VS Code extension + Agent full edition · v3.2.2*
+*Dual whip · VS Code extension + Agent full edition · v3.2.3*
 
 </div>

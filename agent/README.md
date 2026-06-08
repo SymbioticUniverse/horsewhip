@@ -14,7 +14,7 @@
 
 ## 快速安装（推荐）
 
-1. 安装 **Horsewhip** VS Code 扩展（Marketplace，当前 **3.2.2**）
+1. 安装 **Horsewhip** VS Code 扩展（Marketplace 或 [Releases](https://github.com/SymbioticUniverse/horsewhip/releases)，当前 **3.2.3**；官方仓库 [SymbioticUniverse/horsewhip](https://github.com/SymbioticUniverse/horsewhip)）
 2. 打开 Git 项目 → 命令面板 → **Horsewhip: 配置 Agent**
 3. 重载窗口；赤兔 / Claude Code 见 [docs/claude-code.md](../docs/claude-code.md)；Cursor 斜杠命令见下方 CLI
 

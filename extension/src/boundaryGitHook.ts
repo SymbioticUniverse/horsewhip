@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { hooksDirPath, preCommitGuardScriptPath } from './boundaryPersist';
+import { nodeMissingMessage, resolveNodeExecutable, type ResolvedNode } from './nodeResolver';
 
 const HOOK_BEGIN = '# horsewhip-guard-begin';
 const HOOK_END = '# horsewhip-guard-end';
@@ -16,18 +17,31 @@ function preCommitHookPath(workspaceRoot: string): string {
   return path.join(workspaceRoot, '.git', 'hooks', 'pre-commit');
 }
 
-function hookRunnerBlock(): string {
-  return [
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function hookRunnerBlock(node: ResolvedNode): string {
+  const lines = [
     '#!/bin/sh',
     HOOK_BEGIN,
     'ROOT="$(git rev-parse --show-toplevel)"',
     'GUARD="$ROOT/.horsewhip/hooks/pre-commit-guard.mjs"',
+    `HORSEWHIP_NODE=${shellQuote(node.executable)}`,
     'if [ -f "$GUARD" ]; then',
-    '  node "$GUARD" "$ROOT" || exit 1',
-    'fi',
-    HOOK_END,
-  ].join('\n');
+    '  if [ ! -f "$HORSEWHIP_NODE" ]; then',
+    '    echo "horsewhip: 未找到 Node.js（$HORSEWHIP_NODE）" >&2',
+    '    echo "请安装 Node.js 18+：https://nodejs.org 或在 Cursor 中运行「Horsewhip: 安装 Git Pre-Commit 守门钩子」" >&2',
+    '    exit 1',
+    '  fi',
+  ];
+  if (node.electronAsNode) {
+    lines.push('  export ELECTRON_RUN_AS_NODE=1');
+  }
+  lines.push('  "$HORSEWHIP_NODE" "$GUARD" "$ROOT" || exit 1', 'fi', HOOK_END);
+  return lines.join('\n');
 }
+
 
 function stripHorsewhipBlock(content: string): string {
   const begin = content.indexOf(HOOK_BEGIN);
@@ -61,6 +75,11 @@ export async function installHorsewhipPreCommitHook(
   extensionUri: vscode.Uri,
   workspaceRoot: string,
 ): Promise<void> {
+  const node = await resolveNodeExecutable();
+  if (!node) {
+    throw new Error(nodeMissingMessage());
+  }
+
   const srcScript = await resolveGuardScriptUri(extensionUri);
   const hooksDir = hooksDirPath(workspaceRoot);
   const destScript = preCommitGuardScriptPath(workspaceRoot);
@@ -92,7 +111,7 @@ export async function installHorsewhipPreCommitHook(
     }
   }
 
-  const parts = [hookRunnerBlock()];
+  const parts = [hookRunnerBlock(node)];
   if (runUserHook) parts.push(USER_HOOK_RUNNER);
   if (tail) parts.push(tail);
   const body = `${parts.join('\n\n')}\n`;
@@ -106,8 +125,20 @@ export async function installHorsewhipPreCommitHook(
 export async function isHorsewhipPreCommitHookInstalled(workspaceRoot: string): Promise<boolean> {
   try {
     const hook = await fs.promises.readFile(preCommitHookPath(workspaceRoot), 'utf8');
-    return hook.includes(HOOK_BEGIN) && fs.existsSync(preCommitGuardScriptPath(workspaceRoot));
+    return (
+      hook.includes(HOOK_BEGIN) &&
+      hook.includes('HORSEWHIP_NODE=') &&
+      fs.existsSync(preCommitGuardScriptPath(workspaceRoot))
+    );
   } catch {
     return false;
   }
+}
+
+export async function ensureHorsewhipPreCommitHook(
+  extensionUri: vscode.Uri,
+  workspaceRoot: string,
+): Promise<void> {
+  if (await isHorsewhipPreCommitHookInstalled(workspaceRoot)) return;
+  await installHorsewhipPreCommitHook(extensionUri, workspaceRoot);
 }

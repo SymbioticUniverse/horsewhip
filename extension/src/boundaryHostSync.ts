@@ -10,7 +10,7 @@ import {
   runBoundaryGuardCheck,
   syncBoundaryLockFromWebview,
 } from './boundaryGuardHost';
-import { isHorsewhipPreCommitHookInstalled, installHorsewhipPreCommitHook } from './boundaryGitHook';
+import { bootstrapNodeEnvironment } from './nodeResolver';
 import { isMcpAgentPanelReadOnly, isMcpDiskLock, readAllowlistRecord } from './boundaryPersist';
 import { postBoundaryToWebview } from './boundaryWebviewSync';
 import { gitBranchDisplay } from './gitRunner';
@@ -60,10 +60,7 @@ export async function applyBoundaryFromExternalSource(
   }
 
   if (locked && files.length) {
-    const hookOk = await isHorsewhipPreCommitHookInstalled(workspaceRoot);
-    if (!hookOk) {
-      await installHorsewhipPreCommitHook(context.extensionUri, workspaceRoot);
-    }
+    await bootstrapNodeEnvironment(context, context.extensionUri, workspaceRoot);
     await notifyBoundaryArmed(workspaceRoot, files);
     void gitBranchDisplay(workspaceRoot);
   }

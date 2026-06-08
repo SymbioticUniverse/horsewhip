@@ -1,13 +1,15 @@
 # Horsewhip Agent 配置指南
 
-完整版 = **VS Code 插件** + **MCP Server** + **Skill**。3.0.0 起 MCP 与 Skill **内嵌在插件 VSIX**（当前扩展 **3.2.2**，MCP **18 工具**）。
+完整版 = **VS Code 插件** + **MCP Server** + **Skill**。3.0.0 起 MCP 与 Skill **内嵌在插件 VSIX**（当前扩展 **3.2.3**，MCP **18 工具**）。
 
-**3.2.x 分工（当前扩展 3.2.2）：**
+**3.2.x 分工（当前扩展 3.2.3）：**
 
 - **插件** → `.git/horsewhip/` + **赤兔 `.mcp.json`**（`alwaysLoad`）
 - **CLI（可选）** → `.cursor/mcp.json`、Skill、斜杠命令
 
 **赤兔**：[github.com/SymbioticUniverse/chitu](https://github.com/SymbioticUniverse/chitu)
+
+**Node.js（3.2.3+）：** 打开 Git 工作区后插件**自动检测** Node 并安装 pre-commit 守门钩子（PATH → 常见路径 → Cursor/VS Code 内置 Node）。状态栏显示 **Node 就绪** / **缺少 Node.js**；命令 **Horsewhip: 检查 Node.js 环境**。可选设置 `horsewhip.node.path` 指定可执行文件路径。官方仓库：[SymbioticUniverse/horsewhip](https://github.com/SymbioticUniverse/horsewhip)。
 
 ---
 
@@ -60,7 +62,7 @@
       "args": ["/path/to/extension/media/mcp/dist/index.js"],
       "env": {
         "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
-        "HORSEWHIP_MCP_VERSION": "3.2.2",
+        "HORSEWHIP_MCP_VERSION": "3.2.3",
         "HORSEWHIP_MCP_HASH": "…"
       },
       "alwaysLoad": true
@@ -125,4 +127,4 @@ flowchart LR
 
 ---
 
-*horsewhip · Agent 分发 · 3.2.2*
+*horsewhip · Agent 分发 · 3.2.3*

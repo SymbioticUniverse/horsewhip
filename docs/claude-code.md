@@ -37,7 +37,7 @@ npm run setup:agent -- --project /path/to/your-git-app --from-extension ./extens
       "args": ["/…/extensions/horsewhip/media/mcp/dist/index.js"],
       "env": {
         "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
-        "HORSEWHIP_MCP_VERSION": "3.2.2",
+        "HORSEWHIP_MCP_VERSION": "3.2.3",
         "HORSEWHIP_MCP_HASH": "abc…"
       },
       "alwaysLoad": true

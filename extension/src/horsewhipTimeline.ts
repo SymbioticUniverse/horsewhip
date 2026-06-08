@@ -48,7 +48,8 @@ import {
   setGuardWebviewNotifier,
   syncBoundaryLockFromWebview,
 } from './boundaryGuardHost';
-import { isHorsewhipPreCommitHookInstalled, installHorsewhipPreCommitHook } from './boundaryGitHook';
+import { ensureHorsewhipPreCommitHook } from './boundaryGitHook';
+import { NODE_DOWNLOAD_URL, nodeMissingMessage, resolveNodeExecutable } from './nodeResolver';
 import { insertTextIntoChat } from './chatInsert';
 import { detectDevStartCommand } from './previewDev';
 import { flushPendingBoundaryWebview, syncMcpBoundaryFromDiskToWebview } from './boundaryWebviewSync';
@@ -366,8 +367,19 @@ export class HorsewhipTimeline {
     const cfg = vscode.workspace.getConfiguration('horsewhip.guard');
     if (!cfg.get<boolean>('installHookOnOpen', true)) return;
     try {
-      if (await isHorsewhipPreCommitHookInstalled(this.workspaceRoot)) return;
-      await installHorsewhipPreCommitHook(this.extensionUri, this.workspaceRoot);
+      const node = await resolveNodeExecutable();
+      if (!node) {
+        const pick = await vscode.window.showErrorMessage(
+          nodeMissingMessage(),
+          { modal: true },
+          '打开 Node 下载页',
+        );
+        if (pick === '打开 Node 下载页') {
+          void vscode.env.openExternal(vscode.Uri.parse(NODE_DOWNLOAD_URL));
+        }
+        return;
+      }
+      await ensureHorsewhipPreCommitHook(this.extensionUri, this.workspaceRoot);
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       console.error('[Horsewhip] pre-commit hook install failed:', err);

@@ -6,10 +6,8 @@ import { setBoundaryAllowlistWorkspaceRoot, setGuardActive } from './boundaryAll
 import { refreshEditorsForBoundary } from './boundaryEditGuard';
 import { registerBoundaryGuard } from './boundaryGuardHost';
 import { registerBoundaryMcpBridge } from './boundaryMcpBridge';
-import {
-  installHorsewhipPreCommitHook,
-  isHorsewhipPreCommitHookInstalled,
-} from './boundaryGitHook';
+import { bootstrapNodeEnvironment, warnIfUnofficialExtensionSource } from './nodeResolver';
+import { registerNodeSetupUi } from './nodeSetupUi';
 import { registerGlobalUnlockCommand } from './boundaryGlobalUnlock';
 import { bootstrapAgentSetupChecks } from './agentSetup';
 import { registerAgentSetupUi, refreshAgentSetupStatus } from './agentSetupUi';
@@ -34,12 +32,7 @@ async function bootstrapGuardForWorkspace(
   await syncHorsewhipBoundaryNotes(workspaceRoot);
   const cfg = vscode.workspace.getConfiguration('horsewhip.guard');
   if (cfg.get<boolean>('installHookOnOpen', true)) {
-    try {
-      const ok = await isHorsewhipPreCommitHookInstalled(workspaceRoot);
-      if (!ok) await installHorsewhipPreCommitHook(context.extensionUri, workspaceRoot);
-    } catch {
-      /* non-fatal */
-    }
+    await bootstrapNodeEnvironment(context, context.extensionUri, workspaceRoot);
   }
   if (cfg.get<string>('blockEdit', 'lock') !== 'off') {
     await refreshEditorsForBoundary(workspaceRoot);
@@ -47,10 +40,12 @@ async function bootstrapGuardForWorkspace(
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  warnIfUnofficialExtensionSource(context);
   registerBoundaryGuard(context);
   registerGlobalUnlockCommand(context);
   registerGuardRecordPanel(context);
   registerBoundaryMcpBridge(context);
+  registerNodeSetupUi(context);
   registerAgentSetupUi(context);
   void bootstrapAgentSetupChecks(context).then(async () => {
     for (const root of gitWorkspaceRoots()) {

@@ -616,15 +616,20 @@ export function registerBoundaryGuard(context: vscode.ExtensionContext): void {
         vscode.window.showWarningMessage('请先打开工作区文件夹。');
         return;
       }
-      const { installHorsewhipPreCommitHook, isHorsewhipPreCommitHookInstalled } = await import(
-        './boundaryGitHook'
-      );
-      await installHorsewhipPreCommitHook(context.extensionUri, root);
-      const ok = await isHorsewhipPreCommitHookInstalled(root);
-      if (ok) {
-        vscode.window.showInformationMessage(
-          'horsewhip：已安装 git pre-commit 守门钩子（终端 git commit 也会拦截越界）',
-        );
+      const { isHorsewhipPreCommitHookInstalled } = await import('./boundaryGitHook');
+      const { bootstrapNodeEnvironment, nodeSourceLabel } = await import('./nodeResolver');
+      try {
+        const result = await bootstrapNodeEnvironment(context, context.extensionUri, root);
+        if (!result.ok) return;
+        const ok = await isHorsewhipPreCommitHookInstalled(root);
+        if (ok) {
+          vscode.window.showInformationMessage(
+            `horsewhip：已安装 git pre-commit 守门钩子（${nodeSourceLabel(result.node)}）`,
+          );
+        }
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        vscode.window.showErrorMessage(`horsewhip：无法安装 git pre-commit 守门钩子 — ${text}`);
       }
     }),
 

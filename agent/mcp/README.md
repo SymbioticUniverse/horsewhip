@@ -70,7 +70,7 @@ npm start   # stdio MCP
       "args": ["/ABS/PATH/horsewhip/agent/mcp/dist/index.js"],
       "env": {
         "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
-        "HORSEWHIP_MCP_VERSION": "3.2.2",
+        "HORSEWHIP_MCP_VERSION": "3.2.3",
         "HORSEWHIP_MCP_HASH": "…"
       },
       "alwaysLoad": true

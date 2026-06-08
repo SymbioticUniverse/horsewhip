@@ -30,7 +30,9 @@
 | **`/horsewhip-lock <任务>`** | **生长相** | 解耦全锁；**用户本人 commit** |
 | **`/horsewhip-lock-auto <任务>`** | **生长 · 全自动** | 全锁 + MCP `finish_auto` 代 commit |
 | **`/horsewhip-auto <任务>`** | **整理 · 全自动** | 圈定整理 + MCP `finish_auto` 代 commit |
-| **`/horsewhip <任务>`** | **整理相 / 圈定** | 挥鞭圈范围，圈内可改可删可 refactor |
+| **`/horsewhip <任务>`** | **整理相 / 圈定** | 白名单圈范围，圈内可改可删可 refactor |
+| **`/horsewhip-lkback <任务>`** | **反向锁** | 指定文件禁止改，其余全库可改 |
+| **`/horsewhip-unlock`** | **全局解锁** | `horsewhip_unlock` 清空边界 |
 
 两相位配合：**全锁生长，挥鞭整理。** 详见 [decouple-architecture.md](./decouple-architecture.md) · [agent-setup.md](./agent-setup.md)。
 
@@ -96,7 +98,21 @@ git push   # 有 origin 时
 
 ---
 
-## 7. 两相位（生长 / 整理）
+## 7. 守护记录
+
+| 入口 | 说明 |
+|------|------|
+| 状态栏 | `· 守护 N`（有拦截时显示次数） |
+| 泳道顶栏 | **「守护记录」** 按钮 |
+| 命令 | **Horsewhip: 守护记录** |
+
+面板展示：越界尝试 · 成功拦截 · 拦截率 · 近 7 天趋势 · 最近事件列表。  
+因果链见 `.git/horsewhip/session-audit.json`（从用户指令倒推 expand / block）。  
+详见 [guard-record.md](./guard-record.md)。
+
+---
+
+## 8. 两相位（生长 / 整理）
 
 Horsewhip Agent 有两种 **物理相位**，解决不同问题：
 
@@ -110,5 +126,23 @@ Horsewhip Agent 有两种 **物理相位**，解决不同问题：
 |------|------|--------|
 | **生长** | `/horsewhip-lock` | 加新能力、不动 legacy |
 | **整理** | `/horsewhip` | 新层稳定后，圈内清理/合并 |
+
+### 反向锁（lkback）
+
+与 `/horsewhip` **白名单**相反：列出 **禁止修改** 的文件，其余路径自由可改。
+
+```
+/horsewhip-lkback 保护 core.ts  →  除 core.ts 外全库可改
+```
+
+扩禁：`add_denied` · 解禁单文件：`remove_denied`（须用户同意）。**不要**用 `expand_boundary`（那是白名单模式）。
+
+### 全局解锁
+
+清除所有边界（白名单 / 全锁 / lkback）：
+
+- Agent：`/horsewhip-unlock` → `horsewhip_unlock`
+- 命令面板 → **Horsewhip: 全局解锁**
+- 泳道顶栏 **「解锁」** 按钮
 
 完整说明：[decouple-architecture.md](./decouple-architecture.md)

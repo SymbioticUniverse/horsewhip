@@ -106,7 +106,7 @@ userText: "<用户原话，与 /horsewhip 后文本一致>"
 | 2.22 | allowlist | 仍可 locked（边界保留） |
 | 2.23 | `agentSessionActive` | 面板 **恢复可点**（非 Agent 只读） |
 | 2.24 | **不要**代用户 `git commit` | 仅提醒用户自行提交 |
-| 2.25 | `horsewhip_unlock` | `locked: false` |
+| 2.25 | `horsewhip_unlock` | `locked: false`；泳道锁定环消失 |
 | 2.26 | `horsewhip_get_boundary` | `locked: false` |
 
 ### 2.7 Skill 纪律自检
@@ -223,7 +223,7 @@ Agent 在 §2 期间请用户看 VS Code Horsewhip 侧栏：
 3) 圈内改一行 → record_write 或保存 → session-audit 应有 write
 4) 圈外改一文件 → strict_block + edit-blocked.json → 等我「同意扩展」→ expand_boundary inline:true → 立即重写该文件
 5) task_complete → 提醒我侧栏应恢复可点（边界仍 locked）
-6) horsewhip_unlock → 提醒我确认：泳道锁定环消失、边界栏清空（无需我手动点「解锁」）
+6) horsewhip_unlock → 确认泳道锁定环消失、边界栏清空
 7) get_boundary 确认 locked:false
 
 【报告】输出 §5 表格 + session-audit 因果链样例。提醒我用 acceptance-checklist 验收鞭声、动画、守护记录。
@@ -243,10 +243,10 @@ Agent 在 §2 期间请用户看 VS Code Horsewhip 侧栏：
 7) 验证：
    - get_boundary → locked:false, allowed:[]
    - cat .git/horsewhip/allowlist.json → 无 locked 或 allowed 空
-   - 【关键】提醒我目视：泳道锁定环、边界栏路径应自动消失——若仍显示锁定，报告 FAIL「Agent unlock 未同步 UI」
+   - 【关键】提醒我目视：泳道锁定环、边界栏路径应自动消失——若仍显示锁定，报告 FAIL「unlock 未同步 UI」
 8) 不要 git commit；git checkout -- . 还原
 
-输出简短报告：每步 PASS/FAIL + 若 unlock 后 UI 仍锁则写明需手动点「解锁」才消失。
+输出简短报告：每步 PASS/FAIL + 若解锁后 UI 仍锁则写明。
 ```
 
 ### 8.3 旧版精简（兼容）
@@ -278,4 +278,16 @@ Agent 在 §2 期间请用户看 VS Code Horsewhip 侧栏：
 
 ---
 
-*horsewhip · Phase 4B · 3.0.0 · 意图锁 + 分级守护 + 内联回合 + 因果审计 + 解耦两相位*
+## 10. 反向锁 lkback（可选）
+
+| # | 操作 | 期望 |
+|---|------|------|
+| 10.1 | `/horsewhip-lkback` + `lock_lkback` 禁改 `README.md` | allowlist `lockMode: lkback` |
+| 10.2 | 改 README.md 并保存 | 写盘还原 |
+| 10.3 | 改其他文件并保存 | 成功 |
+| 10.4 | `remove_denied` 须用户同意 | 解禁后可改 README |
+| 10.5 | `horsewhip_unlock` | 清空边界 |
+
+---
+
+*horsewhip · Phase 4B · 3.2.2 · 意图锁 + 分级守护 + 内联回合 + 因果审计 + 解耦两相位 + lkback 反向锁*

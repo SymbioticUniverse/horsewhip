@@ -20,7 +20,7 @@
 
 **记账方**：VS Code **扩展**在拦截瞬间写入，**不依赖 MCP**，不区分 AI/人手（语义上为「圈外改动尝试」）。
 
-详见 [user-guide.md §守护记录](./user-guide.md)。
+详见 [user-guide.md §7 守护记录](./user-guide.md#7-守护记录)。
 
 ---
 

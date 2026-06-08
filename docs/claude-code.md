@@ -1,6 +1,6 @@
 # Horsewhip × Claude Code
 
-Claude 的反馈里 **MCP 进程正常、7 个工具已注册**，但 **当前会话里调不到工具**——多半是 **Claude Code 的配置路径 / 环境变量 / 工具延迟加载**，不是 horsewhip MCP 实现坏了。
+Claude 的反馈里 **MCP 进程正常、18 个工具已注册**，但 **当前会话里调不到工具**——多半是 **Claude Code 的配置路径 / 环境变量 / 工具延迟加载**，不是 horsewhip MCP 实现坏了。
 
 `execution.taskSupport: "forbidden"` 是 MCP SDK **默认值**（几乎所有 stdio 工具都一样），**不是** Claude 过滤工具的原因。
 
@@ -37,7 +37,7 @@ npm run setup:agent -- --project /path/to/your-git-app --from-extension ./extens
       "args": ["/…/extensions/horsewhip/media/mcp/dist/index.js"],
       "env": {
         "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
-        "HORSEWHIP_MCP_VERSION": "3.0.0",
+        "HORSEWHIP_MCP_VERSION": "3.2.2",
         "HORSEWHIP_MCP_HASH": "abc…"
       },
       "alwaysLoad": true

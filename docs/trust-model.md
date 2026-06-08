@@ -204,4 +204,4 @@ flowchart LR
 
 ---
 
-*horsewhip · Phase 4A 纪律层 · 非沙箱 · 3.0.0*
+*horsewhip · Phase 4A 纪律层 · 非沙箱 · 3.2.2*

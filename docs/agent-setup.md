@@ -1,11 +1,13 @@
 # Horsewhip Agent 配置指南
 
-完整版 = **VS Code 插件** + **MCP Server** + **Skill**。3.0.0 起 MCP 与 Skill **内嵌在插件 VSIX**。
+完整版 = **VS Code 插件** + **MCP Server** + **Skill**。3.0.0 起 MCP 与 Skill **内嵌在插件 VSIX**（当前扩展 **3.2.2**，MCP **18 工具**）。
 
-**3.2.0 分工：**
+**3.2.x 分工（当前扩展 3.2.2）：**
 
 - **插件** → `.git/horsewhip/` + **赤兔 `.mcp.json`**（`alwaysLoad`）
 - **CLI（可选）** → `.cursor/mcp.json`、Skill、斜杠命令
+
+**赤兔**：[github.com/SymbioticUniverse/chitu](https://github.com/SymbioticUniverse/chitu)
 
 ---
 
@@ -58,7 +60,7 @@
       "args": ["/path/to/extension/media/mcp/dist/index.js"],
       "env": {
         "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
-        "HORSEWHIP_MCP_VERSION": "3.2.0",
+        "HORSEWHIP_MCP_VERSION": "3.2.2",
         "HORSEWHIP_MCP_HASH": "…"
       },
       "alwaysLoad": true
@@ -123,4 +125,4 @@ flowchart LR
 
 ---
 
-*horsewhip · Agent 分发 · 3.2.0*
+*horsewhip · Agent 分发 · 3.2.2*

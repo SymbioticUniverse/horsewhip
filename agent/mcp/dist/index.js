@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { allowlistFilePath, clearAllowlistRecord, mergeIntentAllowlist, persistAllowlist, persistAppendOnlyAllowlist, persistDecoupleLock, persistDenybackLock, persistIntentAllowlist, mergeDenybackPaths, removeDenybackPath, readAllowlistRecord, readEditBlocked, releaseAgentSession, writeBoundarySyncFromAllowlist, writeMcpSignal, } from './persist.js';
+import { allowlistFilePath, clearAllowlistRecord, mergeIntentAllowlist, persistAllowlist, persistAppendOnlyAllowlist, persistDecoupleLock, persistDenybackLock, persistIntentAllowlist, mergeDenybackPaths, removeDenybackPath, readAllowlistRecord, readEditBlocked, releaseAgentSession, writeBoundarySync, writeBoundarySyncFromAllowlist, writeMcpSignal, } from './persist.js';
 import { assertMcpIntegrityOrExit } from './integrity.js';
 import { horsewhipAutoCommit } from './autoCommit.js';
 import { resolveExpandPaths, validateIntentLock } from './intentLock.js';
@@ -413,6 +413,24 @@ server.registerTool('horsewhip_lock_paths', {
         locked: true,
         reason: reason ?? null,
     });
+});
+server.registerTool('horsewhip_unlock', {
+    description: 'Clear boundary lock and allowlist (global unlock).',
+    inputSchema: {},
+}, async () => {
+    const root = workspaceOrThrow();
+    await clearAllowlistRecord(root);
+    await writeMcpSignal(root, { type: 'unlock', playWhip: false });
+    await writeBoundarySync(root, {
+        source: 'mcp',
+        action: 'unlock',
+        lockMode: 'pasture',
+        mode: 'pasture',
+        locked: false,
+        allowed: [],
+        clearEditBlocked: true,
+    });
+    return textResult({ ok: true, workspaceRoot: root, locked: false, allowed: [] });
 });
 server.registerTool('horsewhip_get_boundary', {
     description: 'Read current allowlist, lock state, and recent edit-blocked marker.',

@@ -94,7 +94,7 @@ allowlist 需含 **`"locked": true`**（挥鞭后写入）时，编辑锁、comm
 
 - 泳道 **解锁 / 挥鞭 / 改选节点 / 关闭守门** 会被禁用；
 - 扩展宿主 **拒绝** 面板发来的解锁或替换边界请求，并 **回同步** MCP 边界；
-- Agent 调用 `horsewhip_unlock` 或 `horsewhip_task_complete` 后恢复可操作。
+- Agent 调用 `horsewhip_unlock` 或 `horsewhip_task_complete` 后恢复可操作；用户也可 VS Code **全局解锁**（`horsewhip.globalUnlock`）。
 
 人工仍可 **查看** 泳道、边界路径与守护记录；避免 AI 进行中手改面板导致 UI 与磁盘 allowlist 脱钩。
 

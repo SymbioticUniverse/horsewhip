@@ -1,8 +1,8 @@
-# Horsewhip
+# Horsewhip · 马鞭
 
 **For that horse that keeps trampling your codebase**
 
-**仓库 · Repository:** https://github.com/waitamomentC/horsewhip
+**仓库 · Repository:** https://github.com/waitamomentC/horsewhip · **v3.2.2**
 
 ---
 
@@ -15,32 +15,33 @@
 | AI 改了边界外的文件 | **两重鞭** · 圈外写盘即还原 |
 | 不知道这一版动了谁 | **Cn 上传序** + **文件 Vn** |
 | 复制小作文约束 AI | **挥鞭圈定** · 机器守门，越界须问用户 |
+| 拦截只有弹窗 | **守护记录** · 累积统计 + 因果审计链 |
 
 ---
 
 ## 两重鞭子
 
-**未圈定 = 全库禁止修改 · 已圈定 = 仅圈内路径可改**（反直觉但最稳：圈住的是「能跑的地方」）。
+**未圈定 = 全库禁止修改 · 已圈定 = 仅圈内路径可改**（lkback 反向锁相反：denied 内不可改）。
 
 | 鞭 | 作用 |
 |----|------|
-| **第一重 · 挥鞭圈定** | 泳道点选节点 → 挥鞭 → 泳道色**瞄准环**（慢速旋转）锁定 **commit + 分支 + 路径**；当前 git 分支泳道**细线高亮** |
-| **第二重 · 写盘守门** | 未圈定或圈外：**编辑器只读** + 磁盘变更**立即还原**（含 Agent 直写，不等 commit）；可选插入 Chat，要求 AI **先问用户**是否扩大圈定 |
+| **第一重 · 挥鞭圈定** | 泳道点选节点 → 挥鞭 → 泳道色**瞄准环**（慢速旋转）锁定 **commit + 分支 + 路径** |
+| **第二重 · 写盘守门** | 未圈定或圈外：**编辑器只读** + 磁盘变更**立即还原**（含 Agent 直写） |
 | **兜底 · commit** | `pre-commit` + 面板提交；分支须与瞄准一致 |
 
-持久化：`.git/horsewhip/allowlist.json`（`locked` + `targets`）；写盘被拦记录：`edit-blocked.json`。
+持久化：`.git/horsewhip/allowlist.json`；写盘被拦：`edit-blocked.json`；守护统计：`guard-stats.json`。
 
 ---
 
-## 安装本扩展
+## 安装
 
 1. 扩展面板搜索 **Horsewhip** → 安装 → **重载窗口**
 2. **文件 → 打开文件夹**（你的 **Git 项目**）
 3. 活动栏 **Horsewhip** → 点选节点 → **挥鞭圈定**
 
-也可从 [Releases](https://github.com/waitamomentC/horsewhip/releases) 安装 `.vsix`。
+完整版（Agent）：命令面板 → **Horsewhip: 配置 Agent** → 重载。详见 [docs/agent-setup.md](https://github.com/waitamomentC/horsewhip/blob/main/docs/agent-setup.md)。
 
-打开 **Git 仓库**即激活守门（不必先点侧栏）；首次可自动安装 pre-commit hook。
+也可从 [Releases](https://github.com/waitamomentC/horsewhip/releases) 安装 `.vsix`。
 
 ---
 
@@ -56,13 +57,26 @@
 
 ---
 
+## Agent 斜杠命令（完整版）
+
+| 命令 | 用途 |
+|------|------|
+| `/horsewhip` | 白名单圈定整理 |
+| `/horsewhip-lock` | 全锁生长（只新建） |
+| `/horsewhip-lkback` | 反向锁（保护少数文件） |
+| `/horsewhip-unlock` | 全局解锁（`horsewhip_unlock`） |
+
+`-auto` 变体可代 commit（push 仍本人）。见主仓库 [README](https://github.com/waitamomentC/horsewhip#完整版怎么用agent)。
+
+---
+
 ## 守门设置（默认已开）
 
 | 键 | 默认 | 说明 |
 |----|------|------|
 | `horsewhip.guard.blockEdit` | `lock` | 未圈定全库只读；已圈定仅圈内可编辑 |
 | `horsewhip.guard.revertOnWrite` | `true` | 圈外/未圈定写盘立即还原 |
-| `horsewhip.guard.notifyAiOnWrite` | `true` | 还原后向 Chat 插入说明，请 AI 问用户 |
+| `horsewhip.guard.notifyAiOnWrite` | `true` | 还原后向 Chat 插入说明 |
 | `horsewhip.guard.blockCommit` | `true` | 越界或未圈定拦截 commit |
 
 详见 [boundary-guard.md](https://github.com/waitamomentC/horsewhip/blob/main/docs/boundary-guard.md)。
@@ -76,15 +90,6 @@
 | **解决什么** | 分支拓扑 | **AI 会不会改飞** |
 | **横轴** | commit 时间 | **上传序 Cn** |
 | **纵轴** | 分支 | **文件泳道** |
-| **你要懂** | DAG、merge | **只动圈定路径** |
-
----
-
-## 守门元数据
-
-打开 Git 仓库后，插件在 `.git/horsewhip/` 写入 `allowlist.json`、`boundary-notes.md` 等（本地，勿提交）。
-
-**软著提示**：`git commit` / `push` 请用户本人在本机执行，勿让 Agent 代提交。见主仓库 [README 软著说明](https://github.com/waitamomentC/horsewhip#软件著作权与国内-git-登记建议)。
 
 ---
 
@@ -92,10 +97,18 @@
 
 | 链接 | 说明 |
 |------|------|
-| [主仓库](https://github.com/waitamomentC/horsewhip) | 源码与扩展 |
+| [主仓库 README](https://github.com/waitamomentC/horsewhip) | 中英文完整说明 |
+| [赤兔 Chitu](https://github.com/SymbioticUniverse/chitu) | 基于 Horsewhip 的终端 Agent |
 | [用户指南](https://github.com/waitamomentC/horsewhip/blob/main/docs/user-guide.md) | 操作步骤 |
+| [Agent 配置](https://github.com/waitamomentC/horsewhip/blob/main/docs/agent-setup.md) | MCP + Skill |
+| [守护记录](https://github.com/waitamomentC/horsewhip/blob/main/docs/guard-record.md) | 越界统计 |
 | [两重鞭 / 守门](https://github.com/waitamomentC/horsewhip/blob/main/docs/boundary-guard.md) | 写盘还原、pre-commit |
-| [Issues](https://github.com/waitamomentC/horsewhip/issues) | 反馈 |
+
+---
+
+## English (brief)
+
+VS Code extension for **file-lane Git timeline** + **dual whip guards**: fence before AI edits, instant revert on illegal writes, guard record for interception stats. Full edition bundles MCP + Skills (18 tools). Install from Marketplace, open a Git folder, whip to fence, edit only inside allowlist. Agent slash commands: `/horsewhip`, `/horsewhip-lock`, `/horsewhip-lkback`, etc. See main [README](https://github.com/waitamomentC/horsewhip#english).
 
 ---
 
@@ -103,4 +116,4 @@
 
 [GNU AGPL-3.0](https://github.com/waitamomentC/horsewhip/blob/main/LICENSE)
 
-*马鞭 · 两重鞭子 · 圈地即守门 · 简单 Git = 清晰时间轴*
+*马鞭 · 两重鞭子 · 圈地即守门 · v3.2.2*

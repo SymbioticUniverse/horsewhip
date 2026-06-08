@@ -75,6 +75,8 @@ flowchart LR
 | 新层已长出，要 **删冗余 / 合并 / 重构** | `/horsewhip`（圈 **新层目录 + 接口文档**） |
 | 小范围改几个明确文件 | `/horsewhip` + `lock_paths` 或 `lock_intent` |
 | 日常修 bug、改配置、动 `package.json` | `/horsewhip` 圈相关路径（全锁摩擦太大） |
+| **只保护少数核心文件**，其余随意改 | **`/horsewhip-lkback`**（反向锁 / denylist） |
+| 清除所有边界，恢复全库可改 | **`/horsewhip-unlock`**（`horsewhip_unlock`）或 VS Code **全局解锁** |
 
 ---
 
@@ -129,10 +131,30 @@ Skill 只写 **硬约束**（只能加、不能改 tracked）；框架、文档�
 
 ---
 
-## 7. 相关文档
+## 7. 反向锁（lkback）
+
+与整理相 **白名单** 互补，语义相反：
+
+| 模式 | 能改 | 不能改 |
+|------|------|--------|
+| `/horsewhip` | allowlist 内 | 圈外 |
+| **`/horsewhip-lkback`** | **除 denied 外全部** | **denied 列表内** |
+
+| MCP | 说明 |
+|-----|------|
+| `horsewhip_lock_lkback` | 写入 denied 列表 |
+| `horsewhip_add_denied` | 追加禁止文件 |
+| `horsewhip_remove_denied` | 用户同意后允许改某个已禁文件 |
+
+**不要**在 lkback 模式用 `expand_boundary`（那是白名单专用）。
+
+---
+
+## 8. 相关文档
 
 | 文档 | 内容 |
 |------|------|
+| [SymbioticUniverse/chitu](https://github.com/SymbioticUniverse/chitu) | **赤兔** — 基于 Horsewhip 的终端 Agent |
 | [agent-setup.md](./agent-setup.md) | MCP + Skill 配置 |
 | [boundary-guard.md](./boundary-guard.md) | 写盘 / commit 守门 |
 | [trust-model.md](./trust-model.md) | 信任边界与已知限制 |

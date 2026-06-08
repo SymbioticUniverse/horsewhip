@@ -17,6 +17,7 @@ import {
   readAllowlistRecord,
   readEditBlocked,
   releaseAgentSession,
+  writeBoundarySync,
   writeBoundarySyncFromAllowlist,
   writeMcpSignal,
 } from './persist.js';
@@ -499,6 +500,29 @@ server.registerTool(
       locked: true,
       reason: reason ?? null,
     });
+  },
+);
+
+server.registerTool(
+  'horsewhip_unlock',
+  {
+    description: 'Clear boundary lock and allowlist (global unlock).',
+    inputSchema: {},
+  },
+  async () => {
+    const root = workspaceOrThrow();
+    await clearAllowlistRecord(root);
+    await writeMcpSignal(root, { type: 'unlock', playWhip: false });
+    await writeBoundarySync(root, {
+      source: 'mcp',
+      action: 'unlock',
+      lockMode: 'pasture',
+      mode: 'pasture',
+      locked: false,
+      allowed: [],
+      clearEditBlocked: true,
+    });
+    return textResult({ ok: true, workspaceRoot: root, locked: false, allowed: [] });
   },
 );
 

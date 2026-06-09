@@ -68,10 +68,12 @@ export function registerNodeSetupUi(context: vscode.ExtensionContext): void {
       await refreshNodeStatus(context, root);
 
       if (result.ok) {
+        const resolved = result.node;
+        const nodeLine = resolved
+          ? `Node.js 已就绪（${resolved.executable}）。`
+          : 'git 守门脚本会在 commit 时自动查找 Node.js。';
         vscode.window.showInformationMessage(
-          `Node.js 已就绪（${result.node.executable}）。${
-            result.hookInstalled ? 'git pre-commit 守门钩子已安装/更新。' : ''
-          }`,
+          `${nodeLine}${result.hookInstalled ? 'git pre-commit 守门已安装/更新。' : ''}`,
         );
       } else {
         void vscode.env.openExternal(vscode.Uri.parse(OFFICIAL_DOCS_AGENT_SETUP));

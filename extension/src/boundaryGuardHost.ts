@@ -623,8 +623,9 @@ export function registerBoundaryGuard(context: vscode.ExtensionContext): void {
         if (!result.ok) return;
         const ok = await isHorsewhipPreCommitHookInstalled(root);
         if (ok) {
+          const label = result.node ? nodeSourceLabel(result.node) : '自动查找 Node';
           vscode.window.showInformationMessage(
-            `horsewhip：已安装 git pre-commit 守门钩子（${nodeSourceLabel(result.node)}）`,
+            `horsewhip：git commit 守门已就绪（${label}，无需手动配置）`,
           );
         }
       } catch (err) {

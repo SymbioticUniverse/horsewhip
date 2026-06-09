@@ -11,7 +11,6 @@ const execFileAsync = promisify(execFile);
 
 export const NODE_DOWNLOAD_URL = 'https://nodejs.org/en/download';
 const MIN_NODE_MAJOR = 18;
-const NODE_PATH_INFO_DISMISSED_KEY = 'horsewhip.nodePathInfoDismissed';
 
 export type ResolvedNode = {
   executable: string;
@@ -21,8 +20,8 @@ export type ResolvedNode = {
 };
 
 export type NodeBootstrapResult =
-  | { ok: true; node: ResolvedNode; hookInstalled: boolean }
-  | { ok: false; reason: 'missing' | 'hook_failed'; message: string };
+  | { ok: true; node: ResolvedNode | null; hookInstalled: boolean }
+  | { ok: false; reason: 'hook_failed'; message: string };
 
 function parseNodeMajor(versionOutput: string): number | null {
   const match = versionOutput.trim().match(/^v?(\d+)/);
@@ -140,24 +139,7 @@ export async function showNodeRequiredModal(context: vscode.ExtensionContext): P
   await context.globalState.update('horsewhip.nodeMissingLastWarned', Date.now());
 }
 
-async function maybeNotifyAutoConfiguredNode(
-  context: vscode.ExtensionContext,
-  node: ResolvedNode,
-): Promise<void> {
-  if (node.source === 'path' || node.source === 'setting') return;
-  if (context.globalState.get<boolean>(NODE_PATH_INFO_DISMISSED_KEY)) return;
-
-  const pick = await vscode.window.showInformationMessage(
-    `Horsewhip 已自动检测到 Node（${nodeSourceLabel(node)}），并写入 git pre-commit 守门钩子。终端 git commit 无需单独配置 PATH。`,
-    '知道了',
-    '不再提示',
-  );
-  if (pick === '不再提示') {
-    await context.globalState.update(NODE_PATH_INFO_DISMISSED_KEY, true);
-  }
-}
-
-/** Detect Node, auto-install git hook when possible, or show blocking warning. */
+/** Auto-install git hook on workspace open; Node hint for MCP only when missing. */
 export async function bootstrapNodeEnvironment(
   context: vscode.ExtensionContext,
   extensionUri: vscode.Uri,
@@ -168,22 +150,16 @@ export async function bootstrapNodeEnvironment(
     options.installHook ??
     vscode.workspace.getConfiguration('horsewhip.guard').get<boolean>('installHookOnOpen', true);
 
-  const node = await resolveNodeExecutable();
-  if (!node) {
-    await showNodeRequiredModal(context);
-    return { ok: false, reason: 'missing', message: nodeMissingMessage() };
-  }
-
   let hookInstalled = false;
   if (installHook) {
     try {
       await ensureHorsewhipPreCommitHook(extensionUri, workspaceRoot);
       hookInstalled = true;
-      void maybeNotifyAutoConfiguredNode(context, node);
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
+      console.error('[Horsewhip] pre-commit hook install failed:', err);
       await vscode.window.showErrorMessage(
-        `Horsewhip 无法安装 git pre-commit 守门钩子：${text}`,
+        `Horsewhip 无法安装 git 守门钩子：${text}`,
         { modal: true },
         '打开官方文档',
       ).then((pick) => {
@@ -195,6 +171,7 @@ export async function bootstrapNodeEnvironment(
     }
   }
 
+  const node = await resolveNodeExecutable();
   return { ok: true, node, hookInstalled };
 }
 

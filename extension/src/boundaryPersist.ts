@@ -185,6 +185,14 @@ export function preCommitGuardScriptPath(workspaceRoot: string): string {
   return path.join(hooksDirPath(workspaceRoot), 'pre-commit-guard.mjs');
 }
 
+export function preCommitRunnerScriptPath(workspaceRoot: string): string {
+  return path.join(hooksDirPath(workspaceRoot), 'pre-commit-runner.sh');
+}
+
+export function preCommitNodeHintPath(workspaceRoot: string): string {
+  return path.join(hooksDirPath(workspaceRoot), 'node.path');
+}
+
 export async function persistAllowlistToDisk(
   workspaceRoot: string,
   allowed: string[],

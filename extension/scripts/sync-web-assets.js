@@ -26,6 +26,13 @@ const guardDest = path.join(media, guardScript);
 fs.copyFileSync(guardSrc, guardDest);
 console.log(`synced scripts/${guardScript} → extension/media/${guardScript}`);
 
+const runnerScript = 'pre-commit-runner.sh';
+const runnerSrc = path.join(__dirname, runnerScript);
+const runnerDest = path.join(media, runnerScript);
+fs.copyFileSync(runnerSrc, runnerDest);
+fs.chmodSync(runnerDest, 0o755);
+console.log(`synced scripts/${runnerScript} → extension/media/${runnerScript}`);
+
 const soundDir = path.join(root, 'sound');
 const officialWav = path.join(soundDir, 'whip.wav');
 const copiedAudio = new Set();

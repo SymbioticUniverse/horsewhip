@@ -5367,8 +5367,8 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     if (pagerWired) return;
     const { btnCommitPageOlder, btnCommitPageNewer } = hw.els;
     if (!btnCommitPageOlder && !btnCommitPageNewer) return;
-    btnCommitPageOlder?.addEventListener("click", onPagerClick(() => hw.nextCommitPage()));
-    btnCommitPageNewer?.addEventListener("click", onPagerClick(() => hw.prevCommitPage()));
+    btnCommitPageOlder?.addEventListener("click", onPagerClick(() => hw.prevCommitPage()));
+    btnCommitPageNewer?.addEventListener("click", onPagerClick(() => hw.nextCommitPage()));
     pagerWired = true;
   }
   Object.assign(hw, {

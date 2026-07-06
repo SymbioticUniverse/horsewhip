@@ -213,7 +213,7 @@ export async function persistAllowlistToDisk(
       version: 2,
       updatedAt: new Date().toISOString(),
       allowed: [],
-      guardActive: guardActive ? true : undefined,
+      guardActive,
     };
     await fs.promises.writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
     return;
@@ -247,7 +247,7 @@ export async function persistAllowlistToDisk(
     locked: isLocked ? true : undefined,
     targets: isLocked && targets.length ? targets : undefined,
     currentBranch: isLocked && currentBranch ? currentBranch : undefined,
-    guardActive: guardActive ? true : undefined,
+    guardActive,
     lockSource: isLocked && resolvedLockSource ? resolvedLockSource : undefined,
     agentSessionActive: isLocked && resolvedLockSource === 'mcp' ? agentSessionActive : undefined,
     lockMode: isLocked && lockMode ? lockMode : undefined,

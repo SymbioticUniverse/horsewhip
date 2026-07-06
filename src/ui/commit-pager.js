@@ -23,8 +23,8 @@ function wireCommitPager() {
   const { btnCommitPageOlder, btnCommitPageNewer } = hw.els;
   if (!btnCommitPageOlder && !btnCommitPageNewer) return;
 
-  btnCommitPageOlder?.addEventListener('click', onPagerClick(() => hw.nextCommitPage()));
-  btnCommitPageNewer?.addEventListener('click', onPagerClick(() => hw.prevCommitPage()));
+  btnCommitPageOlder?.addEventListener('click', onPagerClick(() => hw.prevCommitPage()));
+  btnCommitPageNewer?.addEventListener('click', onPagerClick(() => hw.nextCommitPage()));
   pagerWired = true;
 }
 

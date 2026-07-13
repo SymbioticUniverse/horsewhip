@@ -1,6 +1,6 @@
 {
   "name": "horsewhip",
-  "version": "3.2.8",
+  "version": "3.2.9",
   "private": true,
   "description": "Horsewhip — extension timeline bundle + MCP tooling",
   "scripts": {

@@ -1,6 +1,6 @@
 {
   "name": "@horsewhip/mcp-server",
-  "version": "3.2.8",
+  "version": "3.2.9",
   "description": "Horsewhip MCP — programmatic boundary lock for AI agents",
   "type": "module",
   "main": "./dist/index.js",

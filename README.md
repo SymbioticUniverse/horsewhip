@@ -292,7 +292,6 @@ Horsewhip 默认要求 **Agent 不代你提交 Git 历史**；`/horsewhip-lock-a
 
 > **Latest extension: v3.2.5** (auto-detects Node.js for git hooks; modal alert if Node is missing)  
 > **VS Code**: install from the **[Marketplace](https://marketplace.visualstudio.com/items?itemName=horsewhip.horsewhip)** (search **Horsewhip**).  
-> **Cursor**: not on Open VSX — search may fail; install the `.vsix` from [GitHub Releases](https://github.com/SymbioticUniverse/horsewhip/releases) via **Install from VSIX…**.  
 > This repo is source code.
 
 <div align="center">

@@ -17,13 +17,18 @@ import {
   normalizeRelPath,
   pathIsUnderAllowlist,
 } from './boundaryGuard';
-import { clearEditBlockedMarker, writeBoundarySync, writeEditBlockedMarker } from './boundaryPersist';
+import {
+  clearEditBlockedMarker,
+  isMcpAgentPanelReadOnly,
+  readAllowlistRecord,
+  writeBoundarySync,
+  writeEditBlockedMarker,
+} from './boundaryPersist';
 import {
   appendSessionAuditEvent,
   pathTier,
   recordSessionWrite,
 } from './sessionAudit';
-import { readAllowlistRecord } from './boundaryPersist';
 import {
   buildOverreachAuditChain,
   recordGuardEvent,
@@ -285,6 +290,8 @@ async function notifyEditBlocked(
     'edit',
     !allowed.length ? 'no-pasture' : 'outside-pasture',
   );
+  const rec = await readAllowlistRecord(workspaceRoot);
+  if (isMcpAgentPanelReadOnly(rec)) return;
 
   const noPasture = !allowed.length;
   const pick = await vscode.window.showWarningMessage(
@@ -348,6 +355,8 @@ async function onActiveEditorChanged(workspaceRoot: string): Promise<void> {
         'edit',
         reason === 'no-pasture' ? 'no-pasture' : 'outside-pasture',
       );
+      const rec = await readAllowlistRecord(workspaceRoot);
+      if (isMcpAgentPanelReadOnly(rec)) return;
       const noPasture = reason === 'no-pasture';
       void vscode.window
         .showWarningMessage(

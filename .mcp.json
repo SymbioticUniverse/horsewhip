@@ -1,14 +1,14 @@
 {
   "mcpServers": {
     "horsewhip": {
-      "command": "node",
+      "command": "/Users/su/.local/bin/node",
       "args": [
-        "/Users/su/.vscode/extensions/horsewhip.horsewhip-3.2.2/media/mcp/dist/index.js"
+        "/Users/su/.vscode/extensions/horsewhip.horsewhip-3.2.8/media/mcp/dist/index.js"
       ],
       "env": {
         "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
-        "HORSEWHIP_MCP_VERSION": "3.2.2",
-        "HORSEWHIP_MCP_HASH": "917fe971ea415e6f40ad987b3ec5ce6fa6e047ef7a32bd6abadfc3c7a30da96a"
+        "HORSEWHIP_MCP_VERSION": "3.2.8",
+        "HORSEWHIP_MCP_HASH": "f9905cc2546545c019dcad2db5681bc3f994f52eda1295f52a9129ddbac8f681"
       },
       "alwaysLoad": true
     }

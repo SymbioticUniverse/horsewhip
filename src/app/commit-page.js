@@ -89,16 +89,17 @@ function goToCommitPage(pageIndex) {
   if (!hw.state.rawLogText) return;
   const total = hw.state.totalCommitsInLog || 0;
   const maxPage = hw.maxCommitPageIndex(total);
-  const next = Math.max(0, Math.min(maxPage, Math.trunc(pageIndex)));
-  if (next === hw.state.commitPageIndex && hw.state.parsed) return;
 
-  const need = (next + 1) * hw.commitPageSize();
-  if (need > total && hw.isPluginHost()) {
-    hw.state.pendingCommitPageIndex = next;
-    hw.notifyHostCommitFetchForPage(next);
-    hw.showCopyToast?.('正在拉取更多提交…');
+  // Page before the oldest loaded → request older history from host
+  if (pageIndex < 0 && hw.isPluginHost()) {
+    hw.state.pendingCommitPageIndex = 0;
+    hw.notifyHostCommitFetchForPage(maxPage + 1);
+    hw.showCopyToast?.('正在拉取更早的提交…');
     return;
   }
+
+  const next = Math.max(0, Math.min(maxPage, Math.trunc(pageIndex)));
+  if (next === hw.state.commitPageIndex && hw.state.parsed) return;
 
   hw.state.pendingCommitPageIndex = null;
   hw.state.commitPageIndex = next;

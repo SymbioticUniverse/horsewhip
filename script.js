@@ -3402,12 +3402,12 @@ git reset --hard ${hash}`;
       label.textContent = `\u7B2C ${pageIndex + 1}/${pageCount} \u9875 \xB7 \u672C\u9875 ${loaded} \u7248${cRange}${onHeadPage ? " \xB7 \u542B HEAD" : ""}`;
     }
     if (btnNewer) {
-      btnNewer.disabled = pageIndex <= 0;
-      btnNewer.title = pageIndex <= 0 ? "\u5DF2\u5728\u6700\u65E7\u4E00\u9875 (C1 \u8D77)" : "\u4E0A\u4E00\u9875\uFF08\u66F4\u65E7\uFF0C\u5982 C1\u2013C50\uFF09";
+      btnNewer.disabled = pageIndex >= pageCount - 1;
+      btnNewer.title = pageIndex >= pageCount - 1 ? "\u5DF2\u5728\u6700\u65B0\u4E00\u9875 (\u542B HEAD)" : "\u4E0B\u4E00\u9875\uFF08\u66F4\u65B0\uFF0C\u5982 C51\u2013C100\uFF09";
     }
     if (btnOlder) {
-      btnOlder.disabled = pageIndex >= pageCount - 1;
-      btnOlder.title = pageIndex >= pageCount - 1 ? "\u5DF2\u5728\u6700\u65B0\u4E00\u9875 (\u542B HEAD)" : "\u4E0B\u4E00\u9875\uFF08\u66F4\u65B0\uFF0C\u5982 C51\u2013C100\uFF09";
+      btnOlder.disabled = false;
+      btnOlder.title = pageIndex <= 0 ? "\u62C9\u53D6\u66F4\u65E9\u7684\u63D0\u4EA4\u2026" : "\u4E0A\u4E00\u9875\uFF08\u66F4\u65E7\uFF0C\u5982 C1\u2013C50\uFF09";
     }
     const legacy = hw.els.btnLoadMoreCommits;
     if (legacy) {
@@ -5294,10 +5294,9 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     const lamp = document.getElementById("guard-arm-lamp");
     if (!btn) return;
     const on = hw.state.guardActive;
-    const mcpReadOnly = Boolean(hw.state.mcpBoundaryLocked);
     btn.textContent = on ? "\u5931\u6548" : "\u6FC0\u6D3B";
-    btn.disabled = mcpReadOnly && on;
-    btn.title = mcpReadOnly && on ? "Agent \u5708\u5B9A\u4E2D \xB7 \u4E0D\u53EF\u5173\u95ED\u5B88\u95E8" : on ? "\u5B88\u95E8\u5DF2\u5F00\u542F\uFF1A\u9009\u4E2D\u8282\u70B9\u540E\u4EC5\u5708\u5185\u53EF\u6539\uFF1B\u672A\u9009\u4E2D\u65F6\u53EF\u81EA\u7531\u6539\u7801\u3002\u70B9\u51FB\u300C\u5931\u6548\u300D\u5173\u95ED\u5B88\u95E8\u3002" : "\u5B88\u95E8\u5DF2\u5173\u95ED\uFF1A\u5199\u76D8\u4E0E commit \u5747\u4E0D\u62E6\u622A\u3002\u70B9\u51FB\u300C\u6FC0\u6D3B\u300D\u6062\u590D\u5B88\u95E8\u3002";
+    btn.disabled = false;
+    btn.title = on ? "\u5B88\u95E8\u5DF2\u5F00\u542F\uFF1A\u9009\u4E2D\u8282\u70B9\u540E\u4EC5\u5708\u5185\u53EF\u6539\uFF1B\u672A\u9009\u4E2D\u65F6\u53EF\u81EA\u7531\u6539\u7801\u3002\u70B9\u51FB\u300C\u5931\u6548\u300D\u5173\u95ED\u5B88\u95E8\u3002" : "\u5B88\u95E8\u5DF2\u5173\u95ED\uFF1A\u5199\u76D8\u4E0E commit \u5747\u4E0D\u62E6\u622A\u3002\u70B9\u51FB\u300C\u6FC0\u6D3B\u300D\u6062\u590D\u5B88\u95E8\u3002";
     btn.setAttribute("aria-pressed", on ? "true" : "false");
     if (wrap) {
       wrap.classList.toggle("plugin-guard__arm-wrap--on", on);
@@ -5320,10 +5319,6 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     }
   }
   function toggleGuardActive() {
-    if (hw.state.mcpBoundaryLocked && hw.state.guardActive) {
-      hw.showCopyToast?.("Agent \u5708\u5B9A\u4E2D \xB7 \u4E0D\u53EF\u5173\u95ED\u5B88\u95E8");
-      return;
-    }
     setGuardActive(!hw.state.guardActive);
   }
   function initGuardArmControl() {
@@ -5808,15 +5803,14 @@ ${status}${isMain ? "\n\u4E3B\u6CF3\u9053\uFF08\u878D\u5408\u76EE\u6807\uFF09" :
     if (!hw.state.rawLogText) return;
     const total = hw.state.totalCommitsInLog || 0;
     const maxPage = hw.maxCommitPageIndex(total);
-    const next = Math.max(0, Math.min(maxPage, Math.trunc(pageIndex)));
-    if (next === hw.state.commitPageIndex && hw.state.parsed) return;
-    const need = (next + 1) * hw.commitPageSize();
-    if (need > total && hw.isPluginHost()) {
-      hw.state.pendingCommitPageIndex = next;
-      hw.notifyHostCommitFetchForPage(next);
-      hw.showCopyToast?.("\u6B63\u5728\u62C9\u53D6\u66F4\u591A\u63D0\u4EA4\u2026");
+    if (pageIndex < 0 && hw.isPluginHost()) {
+      hw.state.pendingCommitPageIndex = 0;
+      hw.notifyHostCommitFetchForPage(maxPage + 1);
+      hw.showCopyToast?.("\u6B63\u5728\u62C9\u53D6\u66F4\u65E9\u7684\u63D0\u4EA4\u2026");
       return;
     }
+    const next = Math.max(0, Math.min(maxPage, Math.trunc(pageIndex)));
+    if (next === hw.state.commitPageIndex && hw.state.parsed) return;
     hw.state.pendingCommitPageIndex = null;
     hw.state.commitPageIndex = next;
     hw.notifyHostCommitFetchForPage(next);

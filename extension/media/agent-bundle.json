@@ -1,5 +1,5 @@
 {
-  "horsewhipExtensionVersion": "3.2.5",
+  "horsewhipExtensionVersion": "3.2.8",
   "mcpEntry": "media/mcp/dist/index.js",
   "skillDir": "media/skills/horsewhip",
   "skillAutoDir": "media/skills/horsewhip-auto",
@@ -9,5 +9,5 @@
   "slashCommandLock": "media/commands/horsewhip-lock.md",
   "onboardingDoc": "media/agent-onboarding.md",
   "note": "Plugin writes .git/horsewhip + .mcp.json (Chitu); use npm run setup:agent for .cursor skills",
-  "bundledAt": "2026-06-09T02:31:13.875Z"
+  "bundledAt": "2026-07-13T11:26:34.776Z"
 }

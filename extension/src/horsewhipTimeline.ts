@@ -818,12 +818,6 @@ export class HorsewhipTimeline {
       if (!this.workspaceRoot) return;
       void (async () => {
         const active = Boolean(msg.active);
-        const { isMcpAgentPanelLock, MCP_PANEL_READONLY_MSG } = await import('./mcpPanelGuard');
-        if (!active && (await isMcpAgentPanelLock(this.workspaceRoot!))) {
-          vscode.window.showWarningMessage(MCP_PANEL_READONLY_MSG);
-          await this.pushRepoStatus();
-          return;
-        }
         await setGuardActive(active);
         const { refreshEditorsForBoundary } = await import('./boundaryEditGuard');
         await refreshEditorsForBoundary(this.workspaceRoot!);

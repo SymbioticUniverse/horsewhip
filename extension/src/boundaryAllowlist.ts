@@ -25,7 +25,9 @@ async function syncMemoryFromDiskRecord(
   if (workspaceRootForPersist && workspaceRootForPersist !== workspaceRoot) {
     workspaceRootForPersist = workspaceRoot;
   }
-  guardActive = rec?.guardActive !== false;
+  if (rec) {
+    guardActive = rec.guardActive !== false;
+  }
   if (!rec || !diskRecordIsLocked(rec)) {
     allowlist = [];
     lockTargets = [];

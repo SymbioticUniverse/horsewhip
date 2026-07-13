@@ -343,12 +343,12 @@ function updatePaginationUI(parsed) {
     label.textContent = `第 ${pageIndex + 1}/${pageCount} 页 · 本页 ${loaded} 版${cRange}${onHeadPage ? ' · 含 HEAD' : ''}`;
   }
   if (btnNewer) {
-    btnNewer.disabled = pageIndex <= 0;
-    btnNewer.title = pageIndex <= 0 ? '已在最旧一页 (C1 起)' : '上一页（更旧，如 C1–C50）';
+    btnNewer.disabled = pageIndex >= pageCount - 1;
+    btnNewer.title = pageIndex >= pageCount - 1 ? '已在最新一页 (含 HEAD)' : '下一页（更新，如 C51–C100）';
   }
   if (btnOlder) {
-    btnOlder.disabled = pageIndex >= pageCount - 1;
-    btnOlder.title = pageIndex >= pageCount - 1 ? '已在最新一页 (含 HEAD)' : '下一页（更新，如 C51–C100）';
+    btnOlder.disabled = false;
+    btnOlder.title = pageIndex <= 0 ? '拉取更早的提交…' : '上一页（更旧，如 C1–C50）';
   }
 
   const legacy = hw.els.btnLoadMoreCommits;

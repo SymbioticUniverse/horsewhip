@@ -676,13 +676,30 @@ server.registerTool('horsewhip_task_complete', {
     },
 }, async ({ summary }) => {
     const root = workspaceOrThrow();
-    await releaseAgentSession(root);
-    await writeMcpSignal(root, {
-        type: 'task_complete',
-        playWhip: true,
-        summary,
+    const completionEffects = (async () => {
+        await releaseAgentSession(root);
+        await Promise.all([
+            writeMcpSignal(root, {
+                type: 'task_complete',
+                playWhip: true,
+                summary,
+            }),
+            writeBoundarySyncFromAllowlist(root, 'task_complete'),
+        ]);
+        return { ok: true };
+    })().catch((error) => ({ ok: false, error }));
+    let timeout;
+    const deadline = new Promise((resolve) => {
+        timeout = setTimeout(() => {
+            resolve({ ok: false, error: new Error('task_complete side effects timed out') });
+        }, 1_500);
     });
-    await writeBoundarySyncFromAllowlist(root, 'task_complete');
+    const outcome = await Promise.race([completionEffects, deadline]);
+    if (timeout)
+        clearTimeout(timeout);
+    if (!outcome.ok) {
+        console.error(`[horsewhip-mcp] ${String(outcome.error)}`);
+    }
     return textResult({ ok: true, workspaceRoot: root, summary: summary ?? null });
 });
 async function main() {

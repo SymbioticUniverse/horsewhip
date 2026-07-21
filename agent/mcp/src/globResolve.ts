@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { looksLikeFilePath, normalizeScopePath } from './scopePolicy.js';
+import { isDependencyOrBuildArtifact, looksLikeFilePath, normalizeScopePath } from './scopePolicy.js';
 
 const SKIP_DIRS = new Set([
   '.git',
@@ -11,6 +11,22 @@ const SKIP_DIRS = new Set([
   'coverage',
   'out',
   '.turbo',
+  '.dart_tool',
+  '.gradle',
+  '.idea',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'vendor',
+  'bin',
+  'obj',
+  '.build',
+  'DerivedData',
+  'Pods',
+  '.bundle',
+  '.bsp',
+  '.metals',
+  '.scala-build',
 ]);
 
 function walkDir(root: string, relDir: string, out: string[]): void {
@@ -31,7 +47,7 @@ function walkDir(root: string, relDir: string, out: string[]): void {
       walkDir(root, `${rel}/`, out);
       continue;
     }
-    if (looksLikeFilePath(rel)) out.push(rel);
+    if (looksLikeFilePath(rel) && !isDependencyOrBuildArtifact(rel)) out.push(rel);
   }
 }
 
@@ -65,6 +81,7 @@ export function resolveOnePattern(root: string, raw: string): string[] {
   }
 
   const abs = path.join(root, pattern);
+  if (isDependencyOrBuildArtifact(pattern)) return [];
   if (fs.existsSync(abs) && fs.statSync(abs).isFile()) return [pattern];
   if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
     const files: string[] = [];

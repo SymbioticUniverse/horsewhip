@@ -45,7 +45,7 @@
   var LANE_LAYOUT_GROUPED2 = "grouped";
   var LANE_LAYOUT_FLAT2 = "flat";
   var LANE_HUES = [210, 160, 280, 35, 350, 120, 45, 300, 190, 15, 250, 80];
-  var CODE_FILE_RE = /\.(tsx?|jsx?|mjs|cjs|vue|svelte|py|go|rs|java|kt|kts|swift|c|cc|cpp|cxx|h|hh|hpp|cs|rb|php|scala|css|scss|less|sass|html?|sh|bash|zsh|sql|r|lua|dart|elm)$/i;
+  var CODE_FILE_RE = /\.(tsx?|jsx?|mjs|cjs|vue|svelte|pyw?|go|rs|java|kt|kts|swift|c|cc|cpp|cxx|h|hh|hpp|hxx|cs|rb|php|scala|sc|css|scss|less|sass|html?|sh|bash|zsh|sql|r|lua|dart|elm)$/i;
   var CONFIG_FILE_RE = /\.(json|jsonc|yaml|yml|toml|ini|cfg|conf|xml|plist|properties|lock|npmrc|editorconfig|env)$/i;
   var CONFIG_BASENAMES = /^(package-lock\.json|package\.json|tsconfig\.json|jsconfig\.json|\.env(\..+)?|\.gitignore|\.prettierrc|\.eslintrc|docker-compose\.ya?ml)$/i;
   var ICON_SIZE = 5;

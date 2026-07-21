@@ -3,12 +3,12 @@
     "horsewhip": {
       "command": "/Users/su/.local/bin/node",
       "args": [
-        "/Users/su/.vscode/extensions/horsewhip.horsewhip-3.2.8/media/mcp/dist/index.js"
+        "/Users/su/.vscode/extensions/horsewhip.horsewhip-3.2.10/media/mcp/dist/index.js"
       ],
       "env": {
         "HORSEWHIP_WORKSPACE": "${CHITU_PROJECT_DIR}",
-        "HORSEWHIP_MCP_VERSION": "3.2.8",
-        "HORSEWHIP_MCP_HASH": "f9905cc2546545c019dcad2db5681bc3f994f52eda1295f52a9129ddbac8f681"
+        "HORSEWHIP_MCP_VERSION": "3.2.10",
+        "HORSEWHIP_MCP_HASH": "2df46cbdd957f217ec0642a42344365498471cf5148d54ed6f57c3df76825204"
       },
       "alwaysLoad": true
     }

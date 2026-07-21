@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { looksLikeFilePath, normalizeScopePath } from './scopePolicy.js';
+import { isDependencyOrBuildArtifact, looksLikeFilePath, normalizeScopePath } from './scopePolicy.js';
 const SKIP_DIRS = new Set([
     '.git',
     'node_modules',
@@ -10,6 +10,22 @@ const SKIP_DIRS = new Set([
     'coverage',
     'out',
     '.turbo',
+    '.dart_tool',
+    '.gradle',
+    '.idea',
+    '.venv',
+    'venv',
+    '__pycache__',
+    'vendor',
+    'bin',
+    'obj',
+    '.build',
+    'DerivedData',
+    'Pods',
+    '.bundle',
+    '.bsp',
+    '.metals',
+    '.scala-build',
 ]);
 function walkDir(root, relDir, out) {
     const abs = path.join(root, relDir);
@@ -32,7 +48,7 @@ function walkDir(root, relDir, out) {
             walkDir(root, `${rel}/`, out);
             continue;
         }
-        if (looksLikeFilePath(rel))
+        if (looksLikeFilePath(rel) && !isDependencyOrBuildArtifact(rel))
             out.push(rel);
     }
 }
@@ -63,6 +79,8 @@ export function resolveOnePattern(root, raw) {
             .sort((a, b) => a.localeCompare(b));
     }
     const abs = path.join(root, pattern);
+    if (isDependencyOrBuildArtifact(pattern))
+        return [];
     if (fs.existsSync(abs) && fs.statSync(abs).isFile())
         return [pattern];
     if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {

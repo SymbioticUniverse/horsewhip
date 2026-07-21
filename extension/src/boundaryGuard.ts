@@ -50,10 +50,61 @@ export function normalizeRelPath(raw: string): string {
   return String(raw || '').replace(/\\/g, '/').replace(/^\.\/+/, '').trim();
 }
 
+const ARTIFACT_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  'target',
+  '.dart_tool',
+  '.gradle',
+  '.idea',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'vendor',
+  'bin',
+  'obj',
+  '.build',
+  'DerivedData',
+  'Pods',
+  '.bundle',
+  '.bsp',
+  '.metals',
+  '.scala-build',
+]);
+
+const LOCKFILES = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'bun.lockb',
+  'Cargo.lock',
+  'go.sum',
+  'composer.lock',
+  'Gemfile.lock',
+  'Package.resolved',
+  'pubspec.lock',
+  'gradle.lockfile',
+]);
+
+export function isDependencyOrBuildArtifact(file: string): boolean {
+  const f = normalizeRelPath(file);
+  if (!f) return true;
+  const parts = f.split('/');
+  if (parts.some((part) => ARTIFACT_DIRS.has(part))) return true;
+  return LOCKFILES.has(parts[parts.length - 1] ?? '');
+}
+
 /** Paths managed by Horsewhip itself — never count as user overreach. */
 export function isGuardIgnoredPath(file: string): boolean {
   const f = normalizeRelPath(file);
-  return f.startsWith('.horsewhip/') || f.startsWith('.git/');
+  return f.startsWith('.horsewhip/') || f.startsWith('.git/') || isDependencyOrBuildArtifact(f);
 }
 
 export function isFolderAllowPath(path: string): boolean {

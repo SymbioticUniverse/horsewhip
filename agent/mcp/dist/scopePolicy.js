@@ -9,9 +9,47 @@ const KNOWN_ROOT_FILES = new Set([
     'README.md',
     'CHANGELOG.md',
     'package.json',
-    'pnpm-lock.yaml',
-    'yarn.lock',
+]);
+const ARTIFACT_DIRS = new Set([
+    'node_modules',
+    'dist',
+    'build',
+    'coverage',
+    '.next',
+    '.nuxt',
+    '.svelte-kit',
+    'target',
+    '.dart_tool',
+    '.gradle',
+    '.idea',
+    '.venv',
+    'venv',
+    '__pycache__',
+    'vendor',
+    'bin',
+    'obj',
+    '.build',
+    'DerivedData',
+    'Pods',
+    '.bundle',
+    '.bsp',
+    '.metals',
+    '.scala-build',
+]);
+const LOCKFILES = new Set([
     'package-lock.json',
+    'npm-shrinkwrap.json',
+    'yarn.lock',
+    'pnpm-lock.yaml',
+    'bun.lock',
+    'bun.lockb',
+    'Cargo.lock',
+    'go.sum',
+    'composer.lock',
+    'Gemfile.lock',
+    'Package.resolved',
+    'pubspec.lock',
+    'gradle.lockfile',
 ]);
 export function normalizeScopePath(raw) {
     return String(raw || '')
@@ -26,6 +64,15 @@ export function isFolderScopePath(path) {
 function basename(path) {
     const p = normalizeScopePath(path).replace(/\/$/, '');
     return p.split('/').filter(Boolean).pop() ?? '';
+}
+export function isDependencyOrBuildArtifact(path) {
+    const p = normalizeScopePath(path);
+    if (!p)
+        return true;
+    const parts = p.split('/');
+    if (parts.some((part) => ARTIFACT_DIRS.has(part)))
+        return true;
+    return LOCKFILES.has(parts[parts.length - 1] ?? '');
 }
 function folderDepth(path) {
     const p = normalizeScopePath(path).replace(/\/$/, '');
@@ -50,6 +97,13 @@ function rejectOne(path) {
     const p = normalizeScopePath(path);
     if (!p) {
         return { ok: false, reason: '空路径', hint: '提供 workspace 相对路径，例如 src/auth/login.ts' };
+    }
+    if (isDependencyOrBuildArtifact(p)) {
+        return {
+            ok: false,
+            reason: `依赖/构建产物不可作为边界（${p}）`,
+            hint: '不要锁定 node_modules、dist/build 输出或 lockfile；锁 package.json/源码，依赖由验证阶段准备',
+        };
     }
     if (p === '__root__') {
         return {

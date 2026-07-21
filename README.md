@@ -1,4 +1,4 @@
-> **此版本最新插件：v3.2.5**（自动检测 Node.js、写入 git 守门钩子；缺 Node 时模态提醒）  
+> **此版本最新插件：v3.2.10**（自动检测 Node.js、写入 git 守门钩子；缺 Node 时模态提醒）  
 > **VS Code**：在 **[扩展商店](https://marketplace.visualstudio.com/items?itemName=horsewhip.horsewhip)** 搜索 **Horsewhip** 安装。  
 > **Cursor**：未上架 Open VSX，扩展面板**不一定能搜到** → 请从 [GitHub Releases](https://github.com/SymbioticUniverse/horsewhip/releases) 下载 `.vsix`，扩展面板 **从 VSIX 安装…**。  
 > 本仓库为源码与文档。
